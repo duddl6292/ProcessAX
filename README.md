@@ -1,0 +1,87 @@
+# Ops Workbench
+
+**사내 장비 요청을 규정 근거 확인부터 재고 예약까지 처리하는 AX 포트폴리오 데모**
+
+가상 회사 누리테크의 장비 지급 업무를 모델링했다. 직원이 장비 요청을 작성하면 시스템은 현행 규정과 가용 재고를 표시하고 제출 가능한 경로를 안내한다. 운영 승인자가 검토를 마치면 트랜잭션 안에서 수량을 재확인하고 예약을 기록한다. 가용 재고가 부족한 요청은 구매 검토에서 멈춘다.
+
+## Windows에서 실행
+
+ZIP을 풀고 해당 폴더에서 PowerShell을 연다. Python 3.12가 필요하다. 배포 ZIP의 wheel에 빌드한 화면이 포함되어 있다.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .\dist\internal_ops_workbench-0.1.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m opsworkbench
+```
+
+[127.0.0.1:8765](http://127.0.0.1:8765)를 열면 가상 신청자 역할로 시작한다. 첫 설치에서 Python 의존성을 내려받는다. 기본 실행은 SQLite, 규칙 파서 및 로컬 문서 검색을 사용하므로 API 키가 필요 없다. 데이터 기본 경로는 현재 작업 폴더의 `.workbench`이다. 다른 시연은 `OPS_DATA_DIR`에 빈 폴더를 지정해서 시작할 수 있다.
+
+## 시연 순서
+
+1. 워크벤치에서 **신규 입사자** → **규정과 재고 확인**을 선택한다. 화면에는 서울 본사 모니터 요청 2대와 초기 가용 수량 9대가 표시된다.
+2. **운영 승인자에게 제출**을 누르고 우측 상단에서 **운영 승인자** 역할로 전환한다.
+3. 요청을 열고 검토 메모를 작성한 뒤 **요청 승인**을 누른다. **예약 완료**, 현재 가용 7대, 감사 이력을 확인한다.
+4. **규정 문서**에서 현행/이전 버전을 비교하거나 승인자 역할로 가상 보충 Markdown을 등록한다. 같은 문서 코드에 새 버전을 등록하면 이전 버전이 검색에서 빠진다.
+5. **검색 평가**에서 두 방식의 결과를 비교하고 **실패만** 필터를 눌러 실패 질의를 확인한다.
+
+두 데모 역할은 실제 인증을 시뮬레이션한다. 합성 자료와 시연 전용 루프백 환경에서 사용한다.
+
+## 개발 환경
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+python -m pip install -e '.[test,dev]'
+python -m opsworkbench
+python -m pytest -q
+python -m opsworkbench.evaluate --postgres
+```
+
+SQLite는 즉시 실습할 수 있는 기본 실행 환경이다. PostgreSQL과 pgvector는 `OPS_DATABASE_URL`로 연결하거나 아래 설정으로 시작한다.
+
+```bash
+docker compose up --build
+```
+
+Compose는 PostgreSQL을 내부 네트워크에 두고 웹만 컴퓨터의 127.0.0.1에 바인딩한다. Docker 구성과 GitHub CI 정의는 제공한다. 개발 시에는 Docker 대신 임시 PostgreSQL/pgvector 서버에서 API·동시 처리·체크포인트를 검증했다. CI YAML 자체는 GitHub에 반영하지 않았다. Linux의 `.[dev]`에 포함된 pgserver는 테스트용 임시 서버를 제공한다.
+
+## Gemini 단계 실행
+
+가상 데이터만 사용한다. 키는 PowerShell 세션이나 환경 변수에 직접 설정하고 저장소 또는 프런트엔드에 넣지 않는다. 공식 무료 티어에서 현재 사용할 수 있는 모델을 확인한다.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "langchain-google-genai==4.5.4"
+$env:OPS_ENABLE_GEMINI = "1"
+$env:OPS_GEMINI_MODEL = "gemini-3.6-flash"
+# GOOGLE_API_KEY는 본인 API 키를 환경 변수로 설정한 뒤 실행합니다.
+.\.venv\Scripts\python.exe -m opsworkbench
+```
+
+Gemini는 요청 항목의 구조화 및 예시 규정의 근거 기반 요약에 관여한다. 보충 문서 원문은 선택 후보에서 제외한다. 이 모드에서 입력한 질문은 외부 API로 전달될 수 있으므로 가상 질의로 시연한다. 재고나 지급 여부는 검증한 질의와 코드 규칙으로 표시한다. 실시간 Gemini 호출은 아직 실행 검증 전이며, 구조화 응답·실패 대체·잘못된 출처 거절은 Mock으로 검증했다.
+
+## 구조
+
+```mermaid
+flowchart TD
+    A["React 신청 화면"] --> B["FastAPI 요청 API"]
+    B --> C["LangGraph 요청 분석"]
+    C --> D["현행 규정 검색"]
+    C --> E["읽기 전용 재고 도구"]
+    D --> F["정책 판단 및 초안"]
+    E --> F
+    F --> G["담당자 승인 대기"]
+    G --> H["체크포인트 재개"]
+    H --> I["트랜잭션과 감사 이력"]
+```
+
+- [기술 설계와 API](docs/architecture.md)
+- [평가 및 검증 범위](docs/verification.md)
+- [32개 질의의 실제 평가 원본](docs/retrieval-results.json)
+- [FastAPI OpenAPI](http://127.0.0.1:8765/docs)
+
+## 참고 문서
+
+- [LangGraph Interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts)
+- [LangChain Gemini integration](https://docs.langchain.com/oss/python/integrations/chat/google_generative_ai)
+- [Google Gemini API terms](https://ai.google.dev/gemini-api/terms)
+- [PostgreSQL explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
