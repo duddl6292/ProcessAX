@@ -1,0 +1,398 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Boxes, Check,
+  ChevronDown, ChevronRight, CircleHelp, ClipboardList, Clock3, FileText, FlaskConical,
+  LayoutDashboard, Menu, Plus, Search, ShieldCheck, SquareStack, Workflow, X,
+} from 'lucide-react'
+import './styles.css'
+
+const LABELS = {
+  draft: '초안', pending: '승인 대기', reserved: '예약 완료',
+  purchase_review: '구매 검토 접수', rejected: '반려', stock_conflict: '재고 변경',
+  allocate: '지급 요청', purchase: '구매 검토', clarify: '입력 확인',
+  policy_only: '규정 안내', no_evidence: '근거 없음', limit: '한도 초과',
+  draft_created: '초안 생성', submitted: '요청 제출',
+}
+const NAV = [
+  ['overview', '워크벤치', LayoutDashboard],
+  ['requests', '요청 및 승인', ClipboardList],
+  ['inventory', '재고 현황', Boxes],
+  ['knowledge', '규정 문서', BookOpen],
+  ['audit', '감사 이력', ShieldCheck],
+  ['evaluation', '검색 평가', FlaskConical],
+]
+const EXAMPLES = [
+  ['신규 입사자', '서울 본사 입사자 두 명에게 모니터 한 대씩 지급해줘'],
+  ['재고 부족', '대전 운영센터 노트북 1대 지급할 수 있어?'],
+  ['정책 한도', '서울 본사 모니터 5대를 신청하고 싶어'],
+]
+const TRACE_NAMES = {
+  interpret:'요청 분석', retrieve_policy:'규정 검색', read_inventory:'재고 조회',
+  apply_rules:'정책 판단', gemini_policy_summary:'Gemini 규정 요약', summary_fallback:'원문 근거 표시',
+}
+const dateTime = new Intl.DateTimeFormat('ko-KR', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul' })
+const displayDate = value => value ? dateTime.format(new Date(value)) : '—'
+const shortId = value => value?.slice(0,8).toUpperCase()
+const urlPage = () => NAV.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : 'overview'
+
+async function api(path, payload) {
+  const response = await fetch('/api' + path, payload === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
+  })
+  const body = await response.json()
+  if (!response.ok) {
+    const detail = typeof body.detail === 'string' ? body.detail : '입력값을 확인한 뒤 다시 시도해 주세요.'
+    const failure = new Error(detail)
+    failure.status = response.status
+    throw failure
+  }
+  return body
+}
+
+function Status({value}) {
+  return <span className={'status status-' + value}><span />{LABELS[value] || value}</span>
+}
+
+function Empty({icon: Icon=FileText, title, children}) {
+  return <div className="empty"><div className="empty-icon"><Icon size={23}/></div><strong>{title}</strong>{children && <p>{children}</p>}</div>
+}
+
+function PanelTitle({icon: Icon, title, action}) {
+  return <div className="panel-heading"><h2>{Icon && <Icon size={17}/>} {title}</h2>{action}</div>
+}
+
+function Overview({actor, choices, requests, inventory, policies, onAnalyze, onSubmit, onDetail, busy, open, flash}) {
+  const [question,setQuestion] = useState('')
+  const [intent,setIntent] = useState({site:'',sku:'',quantity:''})
+  const [manual,setManual] = useState(false)
+  const [draft,setDraft] = useState(null)
+  const [clientRequest,setClientRequest] = useState(null)
+  const questionBox = useRef(null)
+  const reviewRole = actor.role === 'reviewer'
+  const currentPolicies = policies.filter(item=>item.current).length
+  const pending = requests.filter(row=>row.status==='pending').length
+  const available = inventory.reduce((sum,row)=>sum+row.available,0)
+  const metric = [
+    ['가용 장비',available,'개','사업장 2곳',Boxes],
+    ['승인 대기',pending,'건',reviewRole ? '운영 검토 대상' : '내가 제출한 요청',Clock3],
+    ['현행 규정',currentPolicies,'개','접근 가능한 문서',BookOpen],
+  ]
+  function setField(name,value) {
+    setIntent(current=>({...current,[name]:value}))
+    setDraft(null)
+  }
+  async function analyze(event) {
+    event.preventDefault()
+    const fingerprint = JSON.stringify([question,intent])
+    const key = clientRequest?.fingerprint === fingerprint ? clientRequest.key : crypto.randomUUID()
+    setClientRequest({fingerprint,key})
+    const result = await onAnalyze({key,question,site:intent.site||null,sku:intent.sku||null,quantity:intent.quantity ? Number(intent.quantity) : null})
+    if (result) {
+      setDraft(result)
+      if (result.analysis.route==='clarify') setManual(true)
+    }
+  }
+  async function submit() {
+    const result = await onSubmit(draft.id)
+    if (result) {
+      setDraft(result)
+      setClientRequest(null)
+    }
+  }
+  return <>
+    <div className="page-intro"><div><h1>운영 요청 워크벤치</h1><p>규정과 가용 재고를 확인하고, 장비 요청을 접수하세요.</p></div><span className="solid-badge"><span /> 가상 회사 데이터</span></div>
+    <div className="metrics">{metric.map(([label,n,unit,sub,Icon])=><div className="metric" key={label}>
+      <div className="metric-top"><span>{label}</span><span className="metric-icon"><Icon size={17}/></span></div>
+      <div className="metric-value">{n}<span>{unit}</span></div><p>{sub}</p>
+    </div>)}</div>
+    <div className="board-grid">
+      <section className="panel compose">
+        <PanelTitle icon={Workflow} title={reviewRole ? '승인자 워크벤치' : '새 장비 요청'}/>
+        {reviewRole ? <div className="review-intro"><Empty icon={ClipboardList} title="제출된 요청을 검토하세요">신청자가 확인한 규정, 조회한 재고와 처리 이력을 한 화면에서 볼 수 있습니다.</Empty>
+          <button className="primary" onClick={()=>open('requests')}>승인 대기 목록 열기 <ArrowRight size={16}/></button></div> :
+        <form className="compose-body" onSubmit={analyze}>
+          <label className="field-title" htmlFor="request-question">어떤 장비가 필요하세요?</label>
+          <textarea ref={questionBox} id="request-question" value={question} maxLength={400}
+            onChange={event=>{setQuestion(event.target.value);setDraft(null)}} placeholder="사업장, 장비명, 필요한 수량을 입력하세요."/>
+          <div className="editor-footer"><span>{question.length}/400</span><button type="button" className="text-btn" onClick={()=>setManual(!manual)} aria-expanded={manual}>항목 직접 입력 <ChevronDown size={14}/></button></div>
+          {manual && <div className="manual-grid">
+            <label>사업장<select value={intent.site} onChange={event=>setField('site',event.target.value)}><option value="">선택</option>{Object.entries(choices.sites).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label>장비<select value={intent.sku} onChange={event=>setField('sku',event.target.value)}><option value="">선택</option>{Object.entries(choices.items).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+            <label>수량<input type="number" min="1" max="100" value={intent.quantity} onChange={event=>setField('quantity',event.target.value)}/></label>
+          </div>}
+          <div className="examples" aria-label="예시 요청">{EXAMPLES.map(([label,example])=><button key={label} type="button" className="chip" onClick={()=>{setQuestion(example);setIntent({site:'',sku:'',quantity:''});setDraft(null);questionBox.current?.focus()}}>{label}<ArrowUpRight size={12}/></button>)}</div>
+          <button className="primary" disabled={busy || (!question.trim() && !Object.values(intent).every(Boolean))} type="submit">{busy ? '처리 중…' : '규정과 재고 확인'}<ArrowRight size={17}/></button>
+          {flash?.kind==='error' && <p className="inline-error" role="alert">{flash.text}</p>}
+        </form>}
+      </section>
+      <section className="panel evidence">
+        <PanelTitle icon={BookOpen} title="검토 결과" action={draft && <Status value={draft.status==='draft'?draft.analysis.route:draft.status}/>}/>
+        {draft ? <DraftView draft={draft} onSubmit={submit} onDetail={onDetail} busy={busy}/> :
+          <Empty icon={Search} title={reviewRole?'승인 상세 보기':'요청을 입력해 주세요'}>{reviewRole?'목록에서 요청을 열면 관련 근거와 처리 내역을 확인할 수 있습니다.':'확인 결과에 지급 규정, 가용 수량, 승인 절차가 표시됩니다.'}</Empty>}
+      </section>
+    </div>
+    <section className="panel table-panel"><PanelTitle icon={Clock3} title="최근 요청" action={<button className="text-btn" onClick={()=>open('requests')}>전체 보기 <ArrowRight size={15}/></button>}/>
+      <RequestTable rows={requests.slice(0,5)} onDetail={onDetail}/></section>
+  </>
+}
+
+function SourceRows({sources, showExcerpts=true}) {
+  if (!sources.length) return <p className="soft-text">표시할 원문이 없습니다.</p>
+  return <div className="source-list">{sources.map(source=><details key={source.ref} className="source-row">
+    <summary><FileText size={15}/><span><strong>{source.document}</strong><small>{source.heading} · v{source.version}</small></span><ChevronDown size={15}/></summary>
+    {showExcerpts && <p>{source.excerpt}</p>}
+  </details>)}</div>
+}
+
+function DraftView({draft, onSubmit, onDetail, busy}) {
+  const analysis = draft.analysis
+  return <div className="evidence-body">
+    <p className="decision">{analysis.message}</p>
+    {analysis.inventory && <div className="inventory-strip"><Boxes size={17}/><span>{analysis.inventory.site_name} · {analysis.inventory.item_name}</span><strong>{analysis.inventory.available}개 가용</strong></div>}
+    <SourceRows sources={analysis.evidence}/>
+    {analysis.summary && <div className="ai-note"><strong>Gemini 규정 요약</strong><p>{analysis.summary.summary}</p></div>}
+    {draft.status==='draft' && ['allocate','purchase'].includes(analysis.route) &&
+      <button className="primary" disabled={busy} onClick={onSubmit}>운영 승인자에게 제출 <ArrowRight size={16}/></button>}
+    {draft.status!=='draft' && <button className="secondary" onClick={()=>onDetail(draft.id)}>요청 상세 열기 <ArrowRight size={15}/></button>}
+  </div>
+}
+
+function RequestTable({rows,onDetail}) {
+  if (!rows.length) return <Empty icon={ClipboardList} title="표시할 요청이 없습니다">장비 요청을 제출하면 여기에 표시됩니다.</Empty>
+  return <div className="table-scroll"><table><thead><tr><th scope="col">요청</th><th scope="col">사업장</th><th scope="col">상태</th><th scope="col">갱신 시각</th><th scope="col"><span className="sr-only">상세</span></th></tr></thead>
+    <tbody>{rows.map(row=><tr key={row.id}>
+      <td><button className="link-title" onClick={()=>onDetail(row.id)}>{row.question}</button><small>#{shortId(row.id)}</small></td>
+      <td>{row.analysis.inventory?.site_name || '—'}</td><td><Status value={row.status}/></td>
+      <td>{displayDate(row.updated_at)}</td><td><button className="icon-btn" aria-label="요청 상세 열기" onClick={()=>onDetail(row.id)}><ChevronRight size={17}/></button></td>
+    </tr>)}</tbody></table></div>
+}
+
+function Requests({actor,rows,detail,onDetail,review,busy,open}) {
+  const [filter,setFilter] = useState('all')
+  const [note,setNote] = useState('')
+  useEffect(()=>setNote(''),[detail?.id])
+  return <>
+    <div className="page-intro"><div><h1>요청 및 승인</h1><p>검토 근거와 처리 내역을 확인하세요.</p></div><button className="secondary" onClick={()=>open('overview')}><Plus size={17}/> 워크벤치 열기</button></div>
+    <section className="panel table-panel">
+      <PanelTitle icon={ClipboardList} title={actor.role==='reviewer'?'운영 요청 목록':'내 요청 목록'} action={<select aria-label="요청 상태 필터" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">전체 상태</option><option value="pending">승인 대기</option><option value="reserved">예약 완료</option><option value="purchase_review">구매 검토</option><option value="stock_conflict">재고 변경</option></select>}/>
+      <RequestTable rows={filter==='all' ? rows : rows.filter(row=>row.status===filter)} onDetail={onDetail}/>
+    </section>
+    {detail && <section className="panel detail-panel">
+      <PanelTitle icon={FileText} title={'요청 #' + shortId(detail.id)} action={<Status value={detail.status}/>}/>
+      <div className="detail-inner"><div><h3>{detail.question}</h3><p className="soft-text">요청 분석 당시 안내</p><p>{detail.analysis.message}</p>
+        {detail.current_inventory && <div className="inventory-strip"><Boxes size={17}/><span>{detail.current_inventory.site_name} · 최신 가용 재고</span><strong>{detail.current_inventory.available}개</strong></div>}
+        {detail.status==='stock_conflict' && <p className="info-note">승인 전에 가용 재고가 줄어 예약을 보류했습니다. 최신 재고를 확인해 주세요.</p>}
+        <SourceRows sources={detail.analysis.evidence}/>
+        {actor.role==='reviewer' && detail.status==='pending' && <div className="decision-form">
+          <label htmlFor="decision-note">검토 메모</label><textarea id="decision-note" value={note} maxLength={240} onChange={e=>setNote(e.target.value)} placeholder="선택 입력"/>
+          <div className="buttons"><button className="primary" disabled={busy} onClick={()=>review(detail.id,true,note)}><Check size={16}/> 요청 승인</button><button className="secondary" disabled={busy} onClick={()=>review(detail.id,false,note)}><X size={16}/> 반려</button></div>
+        </div>}
+        {detail.review_note && <p className="info-note"><strong>검토 메모</strong> {detail.review_note}</p>}
+      </div><div><h3>실행 단계</h3><ol className="steps">{detail.analysis.trace.map(step=><li key={step.step}><span>{TRACE_NAMES[step.step] || step.step}</span><small>{step.duration_ms.toFixed(2)} ms</small></li>)}</ol>
+        <h3>처리 이력</h3><ol className="steps">{(detail.audit||[]).map(event=><li key={event.id}><span>{LABELS[event.event] || event.event}</span><small>{displayDate(event.created_at)}</small></li>)}</ol>
+      </div></div>
+    </section>}
+  </>
+}
+
+function Inventory({rows}) {
+  const [site,setSite] = useState('')
+  return <><div className="page-intro"><div><h1>재고 현황</h1><p>사업장별 보유·예약·가용 수량을 조회합니다.</p></div><span className="solid-badge"><span /> 가상 재고 DB</span></div>
+    <section className="panel table-panel"><PanelTitle icon={Boxes} title="장비 목록" action={<select aria-label="사업장 필터" value={site} onChange={e=>setSite(e.target.value)}><option value="">전체 사업장</option><option value="seoul">서울 본사</option><option value="daejeon">대전 운영센터</option></select>}/>
+      <div className="table-scroll"><table><thead><tr><th>장비</th><th>사업장</th><th>보유</th><th>예약</th><th>가용</th></tr></thead>
+      <tbody>{rows.filter(row=>!site||site===row.site).map(row=><tr key={row.site+row.sku}><td><strong>{row.item_name}</strong><small>{row.sku}</small></td><td>{row.site_name}</td><td>{row.on_hand}개</td><td>{row.reserved}개</td><td><strong className={row.available?'':'warn-text'}>{row.available}개</strong></td></tr>)}</tbody></table></div>
+    </section></>
+}
+
+function Knowledge({docs,actor,onPublish}) {
+  const [q,setQ] = useState('')
+  const [search,setSearch] = useState(null)
+  const [error,setError] = useState(null)
+  const [waiting,setWaiting] = useState(false)
+  const [publishing,setPublishing] = useState(false)
+  const [publication,setPublication] = useState({code:'',title:'',version:'1.0',visibility:'staff',markdown:''})
+  const update = (key,value)=>setPublication(current=>({...current,[key]:value}))
+  async function publish(event) {
+    event.preventDefault()
+    const result = await onPublish(publication)
+    if (result) {
+      setPublishing(false)
+      setSearch(null)
+      setPublication({code:'',title:'',version:'1.0',visibility:'staff',markdown:''})
+    }
+  }
+  async function lookup(event) {
+    event.preventDefault()
+    setWaiting(true)
+    setError(null)
+    try {setSearch((await api('/knowledge?q='+encodeURIComponent(q))).results)}
+    catch (err) {setError(err.message)}
+    finally {setWaiting(false)}
+  }
+  return <><div className="page-intro"><div><h1>규정 문서</h1><p>변경 버전과 검색에 사용된 원문을 확인하세요.</p></div>{actor.role==='reviewer'&&<button className="secondary" onClick={()=>setPublishing(!publishing)}><Plus size={16}/> 보충 문서 등록</button>}</div>
+    {publishing && <section className="panel knowledge-search">
+      <PanelTitle icon={FileText} title="가상 보충 문서 등록" />
+      <form className="publication-form" onSubmit={publish}>
+        <div className="publication-fields">
+          <label>문서 코드<input required pattern="[A-Z][A-Z0-9\-]{1,23}" placeholder="TEAM-GUIDE" value={publication.code} onChange={e=>update('code',e.target.value.toUpperCase())}/></label>
+          <label>문서 제목<input required maxLength={70} value={publication.title} onChange={e=>update('title',e.target.value)}/></label>
+          <label>버전<input required maxLength={14} value={publication.version} onChange={e=>update('version',e.target.value)}/></label>
+          <label>열람 범위<select value={publication.visibility} onChange={e=>update('visibility',e.target.value)}><option value="staff">전체 데모 역할</option><option value="reviewer">운영 승인자</option></select></label>
+        </div>
+        <label>Markdown 본문<textarea required minLength={20} maxLength={5000} value={publication.markdown} onChange={e=>update('markdown',e.target.value)} placeholder={'## 이용 절차\n가상 문서 본문을 입력하세요.'}/></label>
+        <p className="table-note">같은 문서 코드에 새 버전을 등록하면 이전 버전은 검색 대상에서 빠집니다.</p>
+        <button className="primary" type="submit">검색용으로 등록</button>
+      </form>
+    </section>}
+    <section className="panel knowledge-search">
+      <PanelTitle icon={Search} title="현행 규정 검색" />
+      <form onSubmit={lookup} className="search-row"><input value={q} onChange={e=>setQ(e.target.value)} maxLength="300" placeholder="예: 장비 지급 한도는 몇 대야?" aria-label="규정 검색어"/><button className="primary" disabled={!q.trim()||waiting} type="submit">{waiting?'검색 중…':'검색'}</button></form>
+      {error&&<p className="inline-error">{error}</p>}
+      {search!==null && <div className="search-results"><SourceRows sources={search}/></div>}
+    </section>
+    <div className="document-grid">{docs.map(doc=><section className="panel document-card" key={doc.id}><div className="doc-top"><span className="metric-icon"><FileText size={19}/></span><span className={doc.current?'plain-badge':'archive-badge'}>{doc.current?'현행':'이전 버전'}</span></div><h2>{doc.title}</h2><p>{doc.abstract}</p><small>v{doc.version} · 시행 {doc.effective}{doc.visibility==='reviewer'&&' · 승인자 전용'}</small><SourceRows sources={doc.sections}/></section>)}</div>
+  </>
+}
+
+function Audit({events,onDetail}) {
+  return <><div className="page-intro"><div><h1>감사 이력</h1><p>누가, 언제, 어떤 상태로 요청을 처리했는지 확인합니다.</p></div></div>
+    <section className="panel table-panel"><PanelTitle icon={ShieldCheck} title="최근 작업 기록"/>
+      {events.length ? <div className="table-scroll"><table><thead><tr><th>시각</th><th>요청</th><th>처리자</th><th>이벤트</th><th>예약 수량</th></tr></thead>
+      <tbody>{events.map(event=><tr key={event.id}><td>{displayDate(event.created_at)}</td><td><button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button></td><td>{event.actor==='reviewer-demo'?'이도현':'한서윤'}</td><td><Status value={event.event}/></td><td>{event.metadata.reserved_qty==null?'—':event.metadata.reserved_qty+'개'}</td></tr>)}</tbody></table></div>:<Empty icon={ShieldCheck} title="기록이 없습니다"/>}
+    </section></>
+}
+
+function Evaluation({measurement}) {
+  const [selected,setSelected] = useState('hybrid')
+  const [onlyMisses,setOnlyMisses] = useState(false)
+  const modes=measurement?.modes||{}
+  const selectedMode=modes[selected]
+  return <><div className="page-intro"><div><h1>검색 평가</h1><p>가상 규정 질의에서 키워드 검색과 하이브리드 검색을 비교합니다.</p></div><span className="solid-badge"><span /> {measurement?.case_count||0}개 평가 질의</span></div>
+    <section className="panel table-panel"><PanelTitle icon={FlaskConical} title="검색 성능 비교" action={<span className="plain-badge">{measurement?.vector_backend} 벡터 연산</span>}/>
+      <div className="table-scroll"><table><thead><tr><th>검색 방식</th><th>Hit@1</th><th>Hit@3</th><th>MRR@3</th><th>근거 없는 질의 보류</th><th>권한 위반 / 구버전</th></tr></thead>
+      <tbody>{Object.entries(modes).map(([name,value])=><tr key={name}><td><strong>{name==='hybrid'?'하이브리드':'키워드'}</strong></td><td>{value.hit_at_1}/{value.answerable}</td><td>{value.hit_at_3}/{value.answerable}</td><td>{value.mrr_at_3.toFixed(3)}</td><td>{value.abstained}/{value.unanswerable}</td><td>{value.restricted_results} / {value.wrong_version_results}</td></tr>)}</tbody></table></div>
+      <p className="table-note">Hit@3는 상위 3개 결과에 정답 근거가 포함된 질의 수입니다. 이 지표는 검색 결과를 평가합니다.</p>
+    </section>
+    {selectedMode && <section className="panel table-panel">
+      <PanelTitle icon={Activity} title="질의별 결과" action={<div className="filters"><label className="checkbox"><input type="checkbox" checked={onlyMisses} onChange={e=>setOnlyMisses(e.target.checked)}/>실패만</label><select aria-label="평가 방식" value={selected} onChange={e=>setSelected(e.target.value)}><option value="hybrid">하이브리드</option><option value="lexical">키워드</option></select></div>}/>
+      <div className="table-scroll"><table><thead><tr><th>질의</th><th>그룹</th><th>정답 근거</th><th>결과</th></tr></thead><tbody>{selectedMode.cases.filter(row=>!onlyMisses||(row.ref?!row.rank:!row.abstained)).map(row=><tr key={row.q}><td>{row.q}</td><td>{row.group}</td><td><code>{row.ref||'—'}</code></td><td>{row.ref?(row.rank?<span className="plain-badge">{row.rank}위</span>:<span className="warn-text">찾지 못함</span>):(row.abstained?'보류':'결과 있음')}</td></tr>)}</tbody></table></div>
+    </section>}
+  </>
+}
+
+function App() {
+  const [page,setPage] = useState(urlPage)
+  const [actor,setActor] = useState(null)
+  const [health,setHealth] = useState(null)
+  const [snapshot,setSnapshot] = useState({requests:[],inventory:[],policies:[],events:[],choices:{items:{},sites:{}}})
+  const [detail,setDetail] = useState(null)
+  const [measurement,setMeasurement] = useState(null)
+  const [busy,setBusy] = useState(false)
+  const [flash,setFlash] = useState(null)
+  const [mobile,setMobile] = useState(false)
+  const [switching,setSwitching] = useState(false)
+
+  async function refresh() {
+    const [requests,inventory,knowledge,events,choices] = await Promise.all([
+      api('/requests'),api('/inventory'),api('/knowledge'),api('/audit'),api('/choices'),
+    ])
+    setSnapshot({requests,inventory,policies:knowledge.documents,events,choices})
+  }
+  useEffect(()=>{
+    let active = true
+    async function boot() {
+      try {
+        const available = await api('/health')
+        if (!active) return
+        setHealth(available)
+        let user
+        try {user = await api('/me')} catch (error) {
+          if (error.status!==401) throw error
+          user = await api('/demo/session',{persona:'requester'})
+        }
+        if (!active) return
+        setActor(user)
+        await refresh()
+      } catch (error) {if(active)setFlash({kind:'error',text:error.message})}
+    }
+    boot()
+    const onHash=()=>setPage(urlPage())
+    window.addEventListener('hashchange',onHash)
+    return ()=>{active=false;window.removeEventListener('hashchange',onHash)}
+  },[])
+  useEffect(()=>{
+    if (actor && page==='evaluation' && !measurement) {
+      api('/evaluation').then(setMeasurement).catch(error=>setFlash({kind:'error',text:error.message}))
+    }
+  },[actor,page,measurement])
+
+  function open(next) {
+    setPage(next)
+    location.hash=next
+    setMobile(false)
+    window.scrollTo({top:0,behavior:'instant'})
+  }
+  async function perform(operation, message) {
+    setFlash(null)
+    setBusy(true)
+    try {
+      const result = await operation()
+      await refresh()
+      if (message) setFlash({kind:'success',text:message})
+      return result
+    } catch (error) {setFlash({kind:'error',text:error.message});return null}
+    finally {setBusy(false)}
+  }
+  async function switchRole(event) {
+    setSwitching(true)
+    setFlash(null)
+    setDetail(null)
+    try {
+      const updated = await api('/demo/session',{persona:event.target.value})
+      setActor(updated)
+      await refresh()
+      open(updated.role==='reviewer'?'requests':'overview')
+    } catch (error) {setFlash({kind:'error',text:error.message})}
+    finally {setSwitching(false)}
+  }
+  async function openDetail(id) {
+    try {
+      setDetail(await api('/requests/'+id))
+      if (page!=='requests') open('requests')
+    } catch(error) {setFlash({kind:'error',text:error.message})}
+  }
+  async function review(id,approve,note) {
+    const result = await perform(()=>api('/requests/'+id+'/decision',{approve,note}), '검토 결과가 기록되었습니다.')
+    if (result) await openDetail(id)
+  }
+  const currentNav = useMemo(()=>NAV.find(([id])=>id===page),[page])
+  return <div className="shell">
+    <aside className={'sidebar'+(mobile?' mobile-open':'')}>
+      <a href="#overview" className="brand" onClick={e=>{e.preventDefault();open('overview')}}><div className="brand-icon"><SquareStack size={24}/></div><div><strong>Ops Workbench</strong><span>사내 운영 지원</span></div></a>
+      <nav aria-label="메인 메뉴">{NAV.map(([id,label,Icon])=><a key={id} href={'#'+id} onClick={event=>{event.preventDefault();open(id)}} aria-current={id===page?'page':undefined}><Icon size={18}/><span>{label}</span>{id===page&&<ChevronRight size={15} className="nav-arrow"/>}</a>)}</nav>
+      <div className="sidebar-foot"><div className="environment"><span className="environment-icon"><Activity size={16}/></span><div><strong>포트폴리오 데모</strong><span>{health?.database||'연결 확인 중'} · 가상 데이터</span></div></div></div>
+    </aside>
+    {mobile&&<button className="overlay" aria-label="메뉴 닫기" onClick={()=>setMobile(false)}/>}
+    <div className="content-shell">
+      <header className="topbar"><div className="crumb"><button className="icon-btn mobile-menu" aria-label="메뉴 열기" onClick={()=>setMobile(true)}><Menu size={21}/></button><span>운영 지원</span><ChevronRight size={15}/><strong>{currentNav[1]}</strong></div>
+        {actor && <div className="profile"><div className="avatar">{actor.name.slice(0,1)}</div><div><strong>{actor.name}</strong><select value={actor.role==='reviewer'?'reviewer':'requester'} onChange={switchRole} disabled={switching||busy} aria-label="데모 역할 전환"><option value="requester">신청자</option><option value="reviewer">운영 승인자</option></select></div></div>}</header>
+      <main>
+      {flash && <div role={flash.kind==='error'?'alert':'status'} className={'flash '+flash.kind}><span>{flash.text}</span><button aria-label="알림 닫기" className="icon-btn" onClick={()=>setFlash(null)}><X size={16}/></button></div>}
+      {!actor ? <div className="panel"><Empty icon={CircleHelp} title="데모 연결 중">연결 상태를 확인하고 있습니다.</Empty></div> :
+      <>
+        {page==='overview' && <Overview key={actor.role} actor={actor} {...snapshot} busy={busy} open={open} flash={flash} onDetail={openDetail}
+          onAnalyze={payload=>perform(()=>api('/requests',payload))} onSubmit={id=>perform(()=>api('/requests/'+id+'/submit',{}),'요청을 제출했습니다. 운영 승인자 역할에서 검토할 수 있습니다.')}/>}
+        {page==='requests' && <Requests actor={actor} rows={snapshot.requests} detail={detail} onDetail={openDetail} review={review} busy={busy} open={open}/>}
+        {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
+        {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
+        {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}
+        {page==='evaluation' && <Evaluation measurement={measurement}/>}
+      </>}
+      </main>
+      <footer><span>Ops Workbench</span><span>{health?.provider||'모델 확인 중'} <ArrowDownRight size={13}/></span></footer>
+    </div>
+  </div>
+}
+
+createRoot(document.getElementById('root')).render(<App/>)

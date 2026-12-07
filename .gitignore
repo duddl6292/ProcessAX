@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+.browser/
+.smoke/
+.workbench/
+frontend/node_modules/
+build/
+dist/
+*.log
+.env

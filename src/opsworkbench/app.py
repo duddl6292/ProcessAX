@@ -1,0 +1,205 @@
+"""Demo-only web API. All inventory and policy records are fictional."""
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+import hashlib
+import hmac
+import os
+import re
+from pathlib import Path
+import secrets
+import time
+from typing import Literal
+from uuid import UUID
+
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import __version__
+from .domain import ACTORS, Actor, DomainError, ITEMS, SITES
+from .evaluate import evaluate
+from .model import Model
+from .publication import DocumentInput, build_document
+from .retrieval import documents, retrieve
+from .store import Store, json_value
+from .workflow import Workflows
+
+ASSETS = Path(__file__).with_name("web")
+COOKIE = "ops_workbench_demo"
+TRUSTED = ("localhost","127.0.0.1","[::1]","testserver")
+
+
+class DemoLogin(BaseModel):
+    persona: Literal["requester", "reviewer"]
+
+
+class DraftInput(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+    key: UUID
+    question: str = Field(default="",max_length=400)
+    site: Literal["seoul","daejeon"] | None = None
+    sku: Literal["MON-24","LAP-14","KEY-01","DOC-01"] | None = None
+    quantity: int | None = Field(default=None,ge=1,le=100)
+
+    @model_validator(mode="after")
+    def require_input(self):
+        if not self.question and not all((self.site,self.sku,self.quantity)):
+            raise ValueError("질문 또는 사업장·장비·수량을 입력해 주세요.")
+        return self
+
+
+class DecisionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+    approve: bool = Field(strict=True)
+    note: str = Field(default="",max_length=240)
+
+
+def create_app(root=None, dsn=None, enable_gemini=None):
+    root = Path(root or os.getenv("OPS_DATA_DIR",".workbench"))
+    dsn = dsn or os.getenv("OPS_DATABASE_URL")
+    use_gemini = enable_gemini if enable_gemini is not None else os.getenv("OPS_ENABLE_GEMINI") == "1"
+    key = os.getenv("GOOGLE_API_KEY") if use_gemini else None
+    if use_gemini and not key:
+        raise RuntimeError("OPS_ENABLE_GEMINI=1 requires GOOGLE_API_KEY.")
+    secret = (os.getenv("OPS_DEMO_SESSION_SECRET") or secrets.token_urlsafe(32)).encode()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        store = Store(root,dsn)
+        workflows = Workflows(store,Model(key,os.getenv("OPS_GEMINI_MODEL","gemini-3.6-flash")))
+        app.state.store = store
+        app.state.workflows = workflows
+        app.state.evaluation = evaluate(store)
+        try:
+            yield
+        finally:
+            workflows.close()
+
+    app = FastAPI(title="내부 운영 요청 워크벤치",version=__version__,lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=list(TRUSTED))
+
+    def sign(value):
+        return hmac.new(secret,value.encode(),hashlib.sha256).hexdigest()
+
+    def actor_from_cookie(ops_workbench_demo: str | None = Cookie(default=None)) -> Actor:
+        role,sep,digest = (ops_workbench_demo or "").rpartition(".")
+        persona,_,expires = role.partition(":")
+        if (not sep or not expires.isascii() or not expires.isdecimal() or len(expires) > 11
+                or int(expires)<time.time() or persona not in ACTORS or not re.fullmatch(r"[0-9a-f]{64}",digest)
+                or not hmac.compare_digest(sign(role),digest)):
+            raise HTTPException(401,"데모 역할을 선택해 주세요.")
+        return ACTORS[persona]
+
+    @app.exception_handler(DomainError)
+    async def domain_error(_,exc):
+        return JSONResponse({"code":exc.code,"detail":exc.message},status_code=exc.status)
+
+    @app.middleware("http")
+    async def response_headers(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method in {"POST","PUT","PATCH","DELETE"}:
+            size = request.headers.get("content-length")
+            if size is not None and (not size.isascii() or not size.isdecimal() or len(size)>6 or int(size)>16384):
+                return JSONResponse({"detail":"요청 본문은 16 KiB까지 지원합니다."},status_code=413)
+            if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+                return JSONResponse({"detail":"현재 앱 주소에서 다시 요청해 주세요."},status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if request.url.path not in {"/docs","/redoc"}:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
+        return response
+
+    @app.get("/api/health")
+    def health():
+        return {"status":"ok","version":__version__,"demo":True,"database":app.state.store.engine,
+                "vector": "pgvector" if app.state.store.pgvector else "Python",
+                "provider":app.state.workflows.model.name,"cloud_generation":use_gemini}
+
+    @app.post("/api/demo/session")
+    def session(payload: DemoLogin, response: Response):
+        expires = int(time.time()) + 8*3600
+        raw = f"{payload.persona}:{expires}"
+        response.set_cookie(COOKIE,f"{raw}.{sign(raw)}",max_age=8*3600,httponly=True,samesite="strict")
+        return asdict(ACTORS[payload.persona])
+
+    @app.get("/api/me")
+    def me(actor: Actor = Depends(actor_from_cookie)):
+        return asdict(actor)
+
+    @app.get("/api/choices")
+    def choices(actor: Actor = Depends(actor_from_cookie)):
+        return {"sites":{key:names[0] for key,names in SITES.items()},
+                "items":{key:names[0] for key,names in ITEMS.items()}}
+
+    @app.get("/api/requests")
+    def requests(actor: Actor = Depends(actor_from_cookie)):
+        return app.state.store.list(actor)
+
+    @app.post("/api/requests")
+    def draft(payload: DraftInput, actor: Actor = Depends(actor_from_cookie)):
+        if actor.role != "staff":
+            raise DomainError("draft_forbidden","신청자 화면에서 새 요청을 만들 수 있습니다.",403)
+        overrides = payload.model_dump(exclude={"key","question"})
+        fingerprint = hashlib.sha256(json_value({"question":payload.question,"fields":overrides}).encode()).hexdigest()
+        question = payload.question or "직접 입력한 장비 요청"
+        return app.state.store.draft(actor,str(payload.key),fingerprint,question,
+                                     lambda:app.state.workflows.analyze(payload.question,overrides,actor))
+
+    @app.get("/api/requests/{request_id}")
+    def get_request(request_id: str, actor: Actor = Depends(actor_from_cookie)):
+        item = app.state.store.get(request_id,actor)
+        if actor.role == "reviewer" and item["status"] == "draft":
+            raise DomainError("request_missing","요청을 찾을 수 없습니다.",404)
+        intent = item["analysis"]["intent"]
+        live = app.state.store.stock(intent["site"],intent["sku"]) if intent["site"] and intent["sku"] else None
+        return item | {"audit":app.state.store.audit(actor,request_id),"current_inventory":live}
+
+    @app.post("/api/requests/{request_id}/submit")
+    def submit(request_id: str, actor: Actor = Depends(actor_from_cookie)):
+        return app.state.workflows.submit(request_id,actor)
+
+    @app.post("/api/requests/{request_id}/decision")
+    def review(request_id: str, payload: DecisionInput, actor: Actor = Depends(actor_from_cookie)):
+        return app.state.workflows.review(request_id,actor,payload.approve,payload.note)
+
+    @app.get("/api/inventory")
+    def inventory(actor: Actor = Depends(actor_from_cookie)):
+        return app.state.store.inventory()
+
+    @app.get("/api/knowledge")
+    def knowledge(q: str = "", actor: Actor = Depends(actor_from_cookie)):
+        search = q.strip()[:300]
+        return {"documents":documents(actor.role,app.state.store),"results":retrieve(search,actor.role,vector_store=app.state.store) if search else []}
+
+    @app.post("/api/knowledge/documents",status_code=201)
+    def publish_document(payload: DocumentInput, actor: Actor = Depends(actor_from_cookie)):
+        if actor.role != "reviewer":
+            raise DomainError("publish_forbidden","운영 승인자만 문서를 등록할 수 있습니다.",403)
+        document = app.state.store.publish(build_document(payload))
+        return {"id":document["id"],"title":document["title"],"version":document["version"]}
+
+    @app.get("/api/audit")
+    def audit(actor: Actor = Depends(actor_from_cookie)):
+        return app.state.store.audit(actor)
+
+    @app.get("/api/evaluation")
+    def evaluation(actor: Actor = Depends(actor_from_cookie)):
+        return app.state.evaluation
+
+    if ASSETS.joinpath("assets").is_dir():
+        app.mount("/assets",StaticFiles(directory=ASSETS/"assets"),name="assets")
+
+    @app.get("/",include_in_schema=False)
+    def index():
+        if not ASSETS.joinpath("index.html").is_file():
+            raise HTTPException(503,"프런트엔드 빌드가 필요합니다. README 실행 방법을 확인해 주세요.")
+        return FileResponse(ASSETS/"index.html",media_type="text/html")
+
+    return app

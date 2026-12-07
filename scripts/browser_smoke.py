@@ -1,0 +1,126 @@
+"""Drive the integrated UI using a local browser and PostgreSQL fixture."""
+import argparse
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+import httpx
+from playwright.sync_api import expect, sync_playwright
+
+from scripts.postgres_fixture import postgres_fixture
+
+
+def flow(url, executable=None, screenshots=None):
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch(
+            executable_path=executable,
+            args=["--no-sandbox","--disable-dev-shm-usage","--single-process","--disable-gpu","--no-zygote"],
+        )
+        desktop = browser.new_page(viewport={"width":1440,"height":1000})
+        errors, external = [], []
+        desktop.on("pageerror",lambda error:errors.append(str(error)))
+        desktop.on("request",lambda request:external.append(request.url) if not request.url.startswith(url) else None)
+        desktop.goto(url)
+        expect(desktop.get_by_role("heading",name="운영 요청 워크벤치")).to_be_visible()
+        desktop.get_by_role("button",name="신규 입사자").click()
+        desktop.get_by_role("button",name="규정과 재고 확인").click()
+        expect(desktop.get_by_text("현재 9개가 가용합니다.",exact=False)).to_be_visible()
+        expect(desktop.get_by_role("button",name="운영 승인자에게 제출")).to_be_enabled()
+        desktop.get_by_text("지급 한도 · 제3조",exact=False).first.click()
+        expect(desktop.get_by_text("직원은 모니터",exact=False).first).to_be_visible()
+        if screenshots:
+            desktop.screenshot(path=str(screenshots/"workbench.png"),full_page=True)
+        desktop.get_by_role("button",name="운영 승인자에게 제출").click()
+        expect(desktop.get_by_text("요청을 제출했습니다.",exact=False)).to_be_visible()
+        desktop.get_by_label("데모 역할 전환").select_option("reviewer")
+        expect(desktop.get_by_role("heading",name="요청 및 승인")).to_be_visible()
+        desktop.get_by_role("button",name="서울 본사 입사자 두 명에게 모니터 한 대씩 지급해줘",exact=True).click()
+        desktop.get_by_label("검토 메모").fill("입사자 장비 2대 확인")
+        desktop.get_by_role("button",name="요청 승인").click()
+        expect(desktop.locator(".detail-panel .status-reserved")).to_be_visible()
+        expect(desktop.get_by_text("검토 메모 입사자 장비 2대 확인",exact=False)).to_be_visible()
+        if screenshots:
+            desktop.screenshot(path=str(screenshots/"approval.png"),full_page=True)
+
+        desktop.get_by_role("link",name="재고 현황").click()
+        row = desktop.get_by_role("row").filter(has_text="서울 본사").filter(has_text="MON-24")
+        expect(row).to_contain_text("5개")
+        expect(row).to_contain_text("7개")
+        desktop.get_by_role("link",name="규정 문서").click()
+        desktop.get_by_role("button",name="보충 문서 등록").click()
+        desktop.get_by_label("문서 코드").fill("OPS-NEW")
+        desktop.get_by_label("문서 제목").fill("가상 신청 보충 자료")
+        desktop.get_by_label("Markdown 본문").fill("## 승인기록\n보랏빛등록코드를 사용하는 가상 별도 승인 안내문입니다.")
+        desktop.get_by_role("button",name="검색용으로 등록").click()
+        expect(desktop.get_by_text("현행 검색 문서에 등록했습니다.")).to_be_visible()
+        desktop.get_by_label("규정 검색어").fill("보랏빛등록코드")
+        desktop.get_by_role("button",name="검색",exact=True).click()
+        expect(desktop.get_by_text("승인기록 · v1.0").first).to_be_visible()
+        desktop.get_by_role("link",name="검색 평가").click()
+        expect(desktop.get_by_text("28/29",exact=True)).to_be_visible()
+        expect(desktop.get_by_text("pgvector 벡터 연산",exact=True)).to_be_visible()
+        if screenshots:
+            desktop.screenshot(path=str(screenshots/"evaluation.png"),full_page=True)
+        mobile = browser.new_page(viewport={"width":390,"height":844})
+        mobile.goto(url)
+        expect(mobile.get_by_role("heading",name="운영 요청 워크벤치")).to_be_visible()
+        def assert_fits_viewport():
+            viewport = mobile.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+            assert viewport[0] == viewport[1],viewport
+        assert_fits_viewport()
+        mobile.get_by_role("button",name="메뉴 열기").click()
+        mobile.get_by_role("link",name="재고 현황").click()
+        expect(mobile.get_by_role("heading",name="재고 현황")).to_be_visible()
+        assert_fits_viewport()
+        assert not errors and not external,(errors,external)
+        print(f"Chromium {browser.version}: desktop and mobile workflow passed; 0 JS page errors, 0 off-origin browser requests.")
+        browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--chromium")
+    parser.add_argument("--screenshot-dir",type=Path)
+    args = parser.parse_args()
+    if args.screenshot_dir:
+        args.screenshot_dir.mkdir(parents=True,exist_ok=True)
+    with postgres_fixture() as uri, TemporaryDirectory() as scratch:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port = sock.getsockname()[1]
+        url=f"http://127.0.0.1:{port}"
+        env=os.environ | {"OPS_DATA_DIR":scratch,"OPS_DATABASE_URL":uri,"OPS_ENABLE_GEMINI":"0"}
+        with (Path(scratch)/"app.log").open("w+") as log:
+            server=subprocess.Popen([sys.executable,"-m","opsworkbench","--port",str(port)],
+                                    env=env,stdout=log,stderr=subprocess.STDOUT,text=True)
+            try:
+                for _ in range(100):
+                    try:
+                        response = httpx.get(url+"/api/health",trust_env=False,timeout=1.5)
+                        health = response.json()
+                        assert health["database"]=="PostgreSQL" and health["vector"]=="pgvector"
+                        break
+                    except (httpx.HTTPError,ValueError):
+                        if server.poll() is not None:
+                            log.seek(0)
+                            raise RuntimeError(log.read()) from None
+                        time.sleep(.06)
+                else:
+                    log.seek(0)
+                    raise RuntimeError(log.read())
+                flow(url,args.chromium,args.screenshot_dir)
+            except Exception:
+                log.seek(0)
+                print(log.read(),file=sys.stderr)
+                raise
+            finally:
+                server.terminate()
+                server.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    main()

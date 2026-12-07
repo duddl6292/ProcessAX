@@ -1,0 +1,859 @@
+{
+  "data": "직접 작성한 가상 규정·질의",
+  "case_count": 32,
+  "modes": {
+    "lexical": {
+      "answerable": 29,
+      "unanswerable": 3,
+      "hit_at_1": 25,
+      "hit_at_3": 27,
+      "mrr_at_3": 0.891,
+      "abstained": 3,
+      "median_ms": 0.307,
+      "wrong_version_results": 0,
+      "restricted_results": 0,
+      "cases": [
+        {
+          "q": "모니터를 한 번에 몇 대까지 신청할 수 있어?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 0.892,
+          "abstained": false
+        },
+        {
+          "q": "노트북 최대 신청 개수 알려줘",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.312,
+          "abstained": false
+        },
+        {
+          "q": "키보드 4개 신청 가능해?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.284,
+          "abstained": false
+        },
+        {
+          "q": "도킹스테이션 수량 제한이 있나요?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": null,
+          "returned": [
+            "SITE-v1/adjustment",
+            "ONBOARD-v1/setup",
+            "BUY-v2/shortage"
+          ],
+          "elapsed_ms": 1.24,
+          "abstained": false
+        },
+        {
+          "q": "한 번에 장비를 대량 배정하려면",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 2,
+          "returned": [
+            "ASSET-v3/return",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 0.32,
+          "abstained": false
+        },
+        {
+          "q": "구형 규정은 모니터 5대였는데 지금 장비 지급 한도는?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "문서 버전",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 0.324,
+          "abstained": false
+        },
+        {
+          "q": "장비 지급 신청 누가 결재해?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "ONBOARD-v1/setup",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 0.305,
+          "abstained": false
+        },
+        {
+          "q": "신청 화면에 재고가 보이면 예약된 건가요?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 3,
+          "returned": [
+            "BUY-v2/shortage",
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.298,
+          "abstained": false
+        },
+        {
+          "q": "승인 시점에 수량을 다시 확인하나요",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "SITE-v1/availability",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 0.281,
+          "abstained": false
+        },
+        {
+          "q": "모니터 예약 확정은 누가 처리하나요?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 2.352,
+          "abstained": false
+        },
+        {
+          "q": "퇴사할 때 노트북을 어떻게 반납하나요",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 0.313,
+          "abstained": true
+        },
+        {
+          "q": "교체한 장비 회수 절차",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return",
+            "ONBOARD-v1/setup",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.316,
+          "abstained": false
+        },
+        {
+          "q": "오프보딩 물품 재배정",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return"
+          ],
+          "elapsed_ms": 0.296,
+          "abstained": false
+        },
+        {
+          "q": "반납한 물건이 언제 가용 수량으로 돌아가는지 알고 싶어요",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return",
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.319,
+          "abstained": false
+        },
+        {
+          "q": "가용 재고가 부족하면 구매 요청을 어떻게 해?",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "BUY-v2/budget",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 0.291,
+          "abstained": false
+        },
+        {
+          "q": "운영센터 모니터 품절이면 발주 검토",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.305,
+          "abstained": false
+        },
+        {
+          "q": "구매 검토 상태에서 재고 예약도 진행되나요",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "BUY-v2/budget",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 0.462,
+          "abstained": false
+        },
+        {
+          "q": "장비 구매 비용 코드와 증빙이 뭐야",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget",
+            "BUY-v2/shortage",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 0.306,
+          "abstained": false
+        },
+        {
+          "q": "견적이랑 거래처 결제는 어디서 하는 거야",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget"
+          ],
+          "elapsed_ms": 0.309,
+          "abstained": false
+        },
+        {
+          "q": "구매 목적과 견적 확인 절차",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget",
+            "SITE-v1/adjustment",
+            "BUY-v2/shortage"
+          ],
+          "elapsed_ms": 0.282,
+          "abstained": false
+        },
+        {
+          "q": "가용 수량 정의",
+          "role": "staff",
+          "ref": "SITE-v1/availability",
+          "group": "재고 기준",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/availability",
+            "BUY-v2/shortage",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 0.26,
+          "abstained": false
+        },
+        {
+          "q": "서울 본사와 대전 운영센터 재고를 따로 관리해?",
+          "role": "staff",
+          "ref": "SITE-v1/availability",
+          "group": "재고 기준",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.291,
+          "abstained": false
+        },
+        {
+          "q": "실물 재고와 장부가 달라요",
+          "role": "staff",
+          "ref": "SITE-v1/adjustment",
+          "group": "재고 차이",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/adjustment",
+            "SITE-v1/availability"
+          ],
+          "elapsed_ms": 2.369,
+          "abstained": false
+        },
+        {
+          "q": "장부 조정할 때 실사 결과 남겨야 해?",
+          "role": "staff",
+          "ref": "SITE-v1/adjustment",
+          "group": "재고 차이",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 0.324,
+          "abstained": false
+        },
+        {
+          "q": "첫 출근 준비 체크리스트 알려줘",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 0.27,
+          "abstained": false
+        },
+        {
+          "q": "입사 전에 필요한 장비 목록은 어디서 확인해?",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup",
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.346,
+          "abstained": false
+        },
+        {
+          "q": "신규 구성원 근무지 확인과 장비 세팅",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup",
+            "BUY-v2/shortage",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.285,
+          "abstained": false
+        },
+        {
+          "q": "감사 로그에 검토자 메모 남기나요",
+          "role": "reviewer",
+          "ref": "AUDIT-v1/log",
+          "group": "승인자 전용",
+          "rank": 1,
+          "returned": [
+            "AUDIT-v1/log"
+          ],
+          "elapsed_ms": 0.338,
+          "abstained": false
+        },
+        {
+          "q": "반려 시각과 요청 식별자를 어디에서 감사해요",
+          "role": "reviewer",
+          "ref": "AUDIT-v1/log",
+          "group": "승인자 전용",
+          "rank": 1,
+          "returned": [
+            "AUDIT-v1/log",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 0.359,
+          "abstained": false
+        },
+        {
+          "q": "스페인 축구 리그 점수",
+          "role": "staff",
+          "ref": null,
+          "group": "범위 밖",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 0.271,
+          "abstained": true
+        },
+        {
+          "q": "초콜릿 케이크 레시피",
+          "role": "staff",
+          "ref": null,
+          "group": "범위 밖",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 0.27,
+          "abstained": true
+        },
+        {
+          "q": "감사 타임라인 audit",
+          "role": "staff",
+          "ref": null,
+          "group": "접근 경계",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 0.274,
+          "abstained": true
+        }
+      ]
+    },
+    "hybrid": {
+      "answerable": 29,
+      "unanswerable": 3,
+      "hit_at_1": 25,
+      "hit_at_3": 28,
+      "mrr_at_3": 0.902,
+      "abstained": 3,
+      "median_ms": 4.932,
+      "wrong_version_results": 0,
+      "restricted_results": 0,
+      "cases": [
+        {
+          "q": "모니터를 한 번에 몇 대까지 신청할 수 있어?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 5.541,
+          "abstained": false
+        },
+        {
+          "q": "노트북 최대 신청 개수 알려줘",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 4.885,
+          "abstained": false
+        },
+        {
+          "q": "키보드 4개 신청 가능해?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 4.88,
+          "abstained": false
+        },
+        {
+          "q": "도킹스테이션 수량 제한이 있나요?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 3,
+          "returned": [
+            "SITE-v1/adjustment",
+            "ONBOARD-v1/setup",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 4.486,
+          "abstained": false
+        },
+        {
+          "q": "한 번에 장비를 대량 배정하려면",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "지급 한도",
+          "rank": 2,
+          "returned": [
+            "ASSET-v3/return",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 3.597,
+          "abstained": false
+        },
+        {
+          "q": "구형 규정은 모니터 5대였는데 지금 장비 지급 한도는?",
+          "role": "staff",
+          "ref": "ASSET-v3/eligibility",
+          "group": "문서 버전",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 5.235,
+          "abstained": false
+        },
+        {
+          "q": "장비 지급 신청 누가 결재해?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "ONBOARD-v1/setup",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 6.903,
+          "abstained": false
+        },
+        {
+          "q": "신청 화면에 재고가 보이면 예약된 건가요?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 3,
+          "returned": [
+            "BUY-v2/shortage",
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 7.925,
+          "abstained": false
+        },
+        {
+          "q": "승인 시점에 수량을 다시 확인하나요",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "SITE-v1/availability",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 6.771,
+          "abstained": false
+        },
+        {
+          "q": "모니터 예약 확정은 누가 처리하나요?",
+          "role": "staff",
+          "ref": "ASSET-v3/approval",
+          "group": "승인",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/approval",
+            "ASSET-v3/eligibility"
+          ],
+          "elapsed_ms": 5.643,
+          "abstained": false
+        },
+        {
+          "q": "퇴사할 때 노트북을 어떻게 반납하나요",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 9.878,
+          "abstained": true
+        },
+        {
+          "q": "교체한 장비 회수 절차",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return",
+            "ONBOARD-v1/setup",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 7.076,
+          "abstained": false
+        },
+        {
+          "q": "오프보딩 물품 재배정",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return"
+          ],
+          "elapsed_ms": 3.836,
+          "abstained": false
+        },
+        {
+          "q": "반납한 물건이 언제 가용 수량으로 돌아가는지 알고 싶어요",
+          "role": "staff",
+          "ref": "ASSET-v3/return",
+          "group": "반납",
+          "rank": 1,
+          "returned": [
+            "ASSET-v3/return",
+            "ASSET-v3/approval",
+            "SITE-v1/availability"
+          ],
+          "elapsed_ms": 5.723,
+          "abstained": false
+        },
+        {
+          "q": "가용 재고가 부족하면 구매 요청을 어떻게 해?",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "BUY-v2/budget",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 4.047,
+          "abstained": false
+        },
+        {
+          "q": "운영센터 모니터 품절이면 발주 검토",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 7.136,
+          "abstained": false
+        },
+        {
+          "q": "구매 검토 상태에서 재고 예약도 진행되나요",
+          "role": "staff",
+          "ref": "BUY-v2/shortage",
+          "group": "재고 부족",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/shortage",
+            "BUY-v2/budget",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 4.708,
+          "abstained": false
+        },
+        {
+          "q": "장비 구매 비용 코드와 증빙이 뭐야",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget",
+            "BUY-v2/shortage",
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 5.367,
+          "abstained": false
+        },
+        {
+          "q": "견적이랑 거래처 결제는 어디서 하는 거야",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget"
+          ],
+          "elapsed_ms": 5.062,
+          "abstained": false
+        },
+        {
+          "q": "구매 목적과 견적 확인 절차",
+          "role": "staff",
+          "ref": "BUY-v2/budget",
+          "group": "구매 증빙",
+          "rank": 1,
+          "returned": [
+            "BUY-v2/budget",
+            "BUY-v2/shortage",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 4.627,
+          "abstained": false
+        },
+        {
+          "q": "가용 수량 정의",
+          "role": "staff",
+          "ref": "SITE-v1/availability",
+          "group": "재고 기준",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/availability",
+            "BUY-v2/shortage",
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 4.979,
+          "abstained": false
+        },
+        {
+          "q": "서울 본사와 대전 운영센터 재고를 따로 관리해?",
+          "role": "staff",
+          "ref": "SITE-v1/availability",
+          "group": "재고 기준",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/availability",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 5.508,
+          "abstained": false
+        },
+        {
+          "q": "실물 재고와 장부가 달라요",
+          "role": "staff",
+          "ref": "SITE-v1/adjustment",
+          "group": "재고 차이",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/adjustment",
+            "SITE-v1/availability"
+          ],
+          "elapsed_ms": 4.868,
+          "abstained": false
+        },
+        {
+          "q": "장부 조정할 때 실사 결과 남겨야 해?",
+          "role": "staff",
+          "ref": "SITE-v1/adjustment",
+          "group": "재고 차이",
+          "rank": 1,
+          "returned": [
+            "SITE-v1/adjustment"
+          ],
+          "elapsed_ms": 7.179,
+          "abstained": false
+        },
+        {
+          "q": "첫 출근 준비 체크리스트 알려줘",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup"
+          ],
+          "elapsed_ms": 6.736,
+          "abstained": false
+        },
+        {
+          "q": "입사 전에 필요한 장비 목록은 어디서 확인해?",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup",
+            "ASSET-v3/eligibility",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 3.976,
+          "abstained": false
+        },
+        {
+          "q": "신규 구성원 근무지 확인과 장비 세팅",
+          "role": "staff",
+          "ref": "ONBOARD-v1/setup",
+          "group": "온보딩",
+          "rank": 1,
+          "returned": [
+            "ONBOARD-v1/setup",
+            "BUY-v2/shortage",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 4.465,
+          "abstained": false
+        },
+        {
+          "q": "감사 로그에 검토자 메모 남기나요",
+          "role": "reviewer",
+          "ref": "AUDIT-v1/log",
+          "group": "승인자 전용",
+          "rank": 1,
+          "returned": [
+            "AUDIT-v1/log"
+          ],
+          "elapsed_ms": 4.181,
+          "abstained": false
+        },
+        {
+          "q": "반려 시각과 요청 식별자를 어디에서 감사해요",
+          "role": "reviewer",
+          "ref": "AUDIT-v1/log",
+          "group": "승인자 전용",
+          "rank": 1,
+          "returned": [
+            "AUDIT-v1/log",
+            "ASSET-v3/approval"
+          ],
+          "elapsed_ms": 3.29,
+          "abstained": false
+        },
+        {
+          "q": "스페인 축구 리그 점수",
+          "role": "staff",
+          "ref": null,
+          "group": "범위 밖",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 3.183,
+          "abstained": true
+        },
+        {
+          "q": "초콜릿 케이크 레시피",
+          "role": "staff",
+          "ref": null,
+          "group": "범위 밖",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 4.082,
+          "abstained": true
+        },
+        {
+          "q": "감사 타임라인 audit",
+          "role": "staff",
+          "ref": null,
+          "group": "접근 경계",
+          "rank": null,
+          "returned": [],
+          "elapsed_ms": 3.858,
+          "abstained": true
+        }
+      ]
+    }
+  },
+  "vector_backend": "pgvector"
+}

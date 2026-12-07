@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: workbench
+      POSTGRES_USER: workbench
+      POSTGRES_PASSWORD: demo-local-only
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workbench -d workbench"]
+      interval: 3s
+      timeout: 2s
+      retries: 16
+  app:
+    build: .
+    environment:
+      OPS_DATABASE_URL: postgresql://workbench:demo-local-only@postgres/workbench
+      OPS_ENABLE_GEMINI: ${OPS_ENABLE_GEMINI:-0}
+      OPS_GEMINI_MODEL: ${OPS_GEMINI_MODEL:-gemini-3.6-flash}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    ports:
+      - "127.0.0.1:8765:8765"
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  db:
