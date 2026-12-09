@@ -277,7 +277,7 @@ def test_weekly_report_uses_korean_week_and_past_backlog(client,monkeypatch):
     assert client.get(endpoint,params={"week":"2026-01-13"}).status_code == 422
 
 
-@pytest.mark.parametrize("variant", ["valid", "wrong_source", "invented_topic", "number", "timeout", "invalid_key"])
+@pytest.mark.parametrize("variant", ["valid", "wrong_source", "invented_topic", "number", "timeout", "invalid_key", "gateway_timeout"])
 def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplog):
     endpoint = "/api/reports/weekly/draft"
     assert client.post(endpoint).status_code == 401
@@ -299,6 +299,7 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
         def invoke(self,messages,**kwargs):
             external = messages[-1][1]
             prompts.append(external)
+            assert kwargs["timeout"] == 25 and kwargs["thinking_level"] == "minimal"
             if variant == "timeout":
                 raise TimeoutError
             if variant == "invalid_key":
@@ -306,6 +307,10 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
                 provider_error.code = 400
                 provider_error.details = {"error":{"details":[{"reason":"API_KEY_INVALID"}]}}
                 raise RuntimeError("provider wrapper") from provider_error
+            if variant == "gateway_timeout":
+                provider_error = ValueError("raw provider response")
+                provider_error.code = 504
+                raise provider_error
             return {"actions":[{
                 "topic":"reserved" if variant == "invented_topic" else "purchase_review",
                 "text":"요청 99건을 발주하세요." if variant == "number" else "품목별 견적과 비용 코드를 확인하세요.",
@@ -313,7 +318,9 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
             }]}
 
     prompts = []
-    client.app.state.workflows.model.client = DraftClient()
+    model = client.app.state.workflows.model
+    model.client = DraftClient()
+    model.name = "gemini-3.6-flash"
     result = client.post(endpoint).json()
     assert len(prompts) == 1
     assert not any(value in prompts[0] for value in (request_id,"WEEKLY-PRIVATE","WEEKLY-NOTE","WEEKLY-SUPPLEMENT"))
@@ -321,8 +328,9 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
     draft = result.pop("draft")
     assert result == before == client.get("/api/reports/weekly").json()
     assert draft["provider"] == ("gemini" if variant == "valid" else "rules_fallback")
-    if variant == "invalid_key":
-        assert "weekly draft unavailable: api_key_invalid" in caplog.text
+    if variant in {"invalid_key", "gateway_timeout"}:
+        reason = "api_key_invalid" if variant == "invalid_key" else "gateway_timeout"
+        assert f"weekly draft unavailable: {reason}" in caplog.text
         assert "raw provider response" not in caplog.text
     [action] = draft["actions"]
     assert action["topic"] == "purchase_review" and action["count"] == 1

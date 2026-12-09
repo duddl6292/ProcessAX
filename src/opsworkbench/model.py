@@ -34,6 +34,7 @@ def gemini_error_code(error: Exception) -> str:
         403: "permission_denied",
         404: "model_not_found",
         429: "rate_limited",
+        504: "gateway_timeout",
     }.get(getattr(response_error, "code", None), type(error).__name__)
 
 
@@ -95,7 +96,7 @@ class Model:
         if api_key:
             from langchain_google_genai import ChatGoogleGenerativeAI
             self.client = ChatGoogleGenerativeAI(model=model_name,api_key=api_key,vertexai=False,
-                                                 request_timeout=12,retries=0,temperature=.1,max_tokens=400)
+                                                 request_timeout=12,retries=0,max_tokens=400)
             self.name = model_name
 
     def invoke(self, schema, messages, **generation_options):

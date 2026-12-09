@@ -73,6 +73,9 @@ def suggest_actions(model, actions):
             source["ref"]: source["excerpt"] for source in action["sources"]
         }} for action in actions
     ]
+    options = {"timeout":25, "max_output_tokens":1536}
+    if model.name in {"gemini-3.6-flash", "gemini-3.5-flash-lite"}:
+        options["thinking_level"] = "minimal"
     try:
         result = model.invoke(SuggestedActions, [
             ("system", "Write one short Korean follow-up recommendation for each supplied topic. Use only the policy "
@@ -80,7 +83,7 @@ def suggest_actions(model, actions):
              "suggestion to a human reviewer, with no digits, URLs, markdown, invented details or claims of "
              "completed actions. Return each topic exactly once and cite only its exact policy IDs in sources."),
             ("human",json.dumps(context, ensure_ascii=False)),
-        ],max_output_tokens=1536)
+        ],**options)
         output = SuggestedActions.model_validate(result)
         by_topic = {item.topic: item for item in output.actions}
         if len(output.actions) != len(allowed) or by_topic.keys() != allowed.keys():
