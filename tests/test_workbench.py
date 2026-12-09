@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +13,7 @@ from opsworkbench.model import Model, ModelIntent, PolicySummary, baseline_inten
 from opsworkbench.publication import DocumentInput, build_document
 from opsworkbench.retrieval import documents, retrieve
 from opsworkbench.store import Store
+from opsworkbench.weekly_report import weekly_report
 from opsworkbench.workflow import Workflows
 
 
@@ -174,7 +176,7 @@ def test_last_available_stock_cannot_be_double_booked(system):
     assert_concurrent_reservation(*system)
 
 
-def test_postgres_pgvector_and_two_workers(tmp_path):
+def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
     pytest.importorskip("pgserver")
     from scripts.postgres_fixture import postgres_fixture
     with postgres_fixture() as dsn:
@@ -187,6 +189,7 @@ def test_postgres_pgvector_and_two_workers(tmp_path):
         assert retrieve("남정지원표","staff",vector_store=second)[0]["doc_id"] == "SUP-PG-MEMO-v1.0"
         w1,w2 = Workflows(first,Model()),Workflows(second,Model())
         try:
+            monkeypatch.setattr("opsworkbench.store.now",lambda:"2026-01-06T00:00:00.000000+00:00")
             requests = [add(first,w1,LAST_MONITOR),add(second,w2,LAST_MONITOR)]
             for item in requests:
                 w1.submit(item["id"],REQUESTER)
@@ -195,6 +198,9 @@ def test_postgres_pgvector_and_two_workers(tmp_path):
                         for row,engine in zip(requests,[w1,w2])]
                 assert {future.result(timeout=15)["status"] for future in work} == {"reserved","stock_conflict"}
                 assert first.stock("daejeon","MON-24")["available"] == 0
+            report = weekly_report(second,date(2026,1,5))
+            assert report["counts"] == {"received":2,"processed":2,"pending":0}
+            assert report["outcomes"]["stock_conflict"] == 1
         finally:
             w1.close()
             w2.close()
@@ -228,6 +234,46 @@ def test_approval_api_end_to_end(client):
     reply = client.post(f"/api/requests/{request_id}/decision",json={"approve":True,"note":"시연 승인"})
     assert reply.json()["status"] == "reserved"
     assert client.get(f"/api/requests/{request_id}").json()["audit"][0]["event"] == "reserved"
+
+
+def test_weekly_report_uses_korean_week_and_past_backlog(client,monkeypatch):
+    endpoint = "/api/reports/weekly"
+    assert client.get(endpoint).status_code == 401
+    session(client)
+    assert client.get(endpoint).status_code == 403
+    stamp = "2026-01-09T03:00:00.000000+00:00"
+    monkeypatch.setattr("opsworkbench.store.now",lambda:stamp)
+
+    def draft(question=DEFAULT_QUERY):
+        return client.post("/api/requests",json={"key":str(uuid4()),"question":question}).json()["id"]
+
+    still_pending = draft()
+    crosses_week = draft()
+    unsubmitted = draft()
+    for request_id in (still_pending,crosses_week):
+        assert client.post(f"/api/requests/{request_id}/submit",json={}).json()["status"] == "pending"
+
+    stamp = "2026-01-11T15:00:00.000000+00:00"  # The next Monday at 00:00 KST.
+    purchase = draft("대전 노트북 1대 신청")
+    assert client.post(f"/api/requests/{purchase}/submit",json={}).json()["status"] == "pending"
+    session(client,"reviewer")
+    for request_id in (crosses_week,purchase,crosses_week):
+        assert client.post(f"/api/requests/{request_id}/decision",json={"approve":True}).status_code == 200
+
+    past = client.get(endpoint,params={"week":"2026-01-05"}).json()
+    assert past["week_end"] == "2026-01-11"
+    assert past["counts"] == {"received":2,"processed":0,"pending":2}
+    assert {row["request_id"] for row in past["evidence"]["pending"]} == {still_pending,crosses_week}
+    assert all(row["event"] == "submitted" for row in past["evidence"]["pending"])
+    assert unsubmitted not in str(past)
+    later = client.get(endpoint,params={"week":"2026-01-12"}).json()
+    assert later["counts"] == {"received":1,"processed":2,"pending":1}
+    assert later["outcomes"] == {"reserved":1,"purchase_review":1,"rejected":0,"stock_conflict":0}
+    proof = next(row for row in later["evidence"]["processed"] if row["request_id"] == crosses_week)
+    original = client.get(f"/api/requests/{crosses_week}").json()["audit"]
+    assert any(row["id"] == proof["id"] and row["created_at"] == proof["created_at"] for row in original)
+    assert client.get(endpoint).status_code == 200
+    assert client.get(endpoint,params={"week":"2026-01-13"}).status_code == 422
 
 
 def test_unsubmitted_draft_is_private(client):

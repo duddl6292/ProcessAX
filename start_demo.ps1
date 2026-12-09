@@ -4,7 +4,7 @@ if (-not (Test-Path .venv\Scripts\python.exe)) {
     py -3.12 -m venv .venv
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
-& .venv\Scripts\python.exe -m pip install .\dist\internal_ops_workbench-0.1.0-py3-none-any.whl
+& .venv\Scripts\python.exe -m pip install .\dist\internal_ops_workbench-0.2.0-py3-none-any.whl
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & .venv\Scripts\python.exe -m opsworkbench
 exit $LASTEXITCODE

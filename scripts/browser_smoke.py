@@ -46,6 +46,21 @@ def flow(url, executable=None, screenshots=None):
         if screenshots:
             desktop.screenshot(path=str(screenshots/"approval.png"),full_page=True)
 
+        desktop.get_by_role("link",name="주간보고").click()
+        expect(desktop.get_by_text("장비 요청 1건을 접수했고, 1건을 검토 처리했습니다.",exact=False)).to_be_visible()
+        with desktop.expect_download() as report:
+            desktop.get_by_role("button",name="Markdown 내려받기").click()
+        assert "예약 완료 1건" in report.value.path().read_text(encoding="utf-8")
+        desktop.get_by_role("button",name="이전 주").click()
+        expect(desktop.get_by_text("장비 요청 0건을 접수했고, 0건을 검토 처리했습니다.",exact=False)).to_be_visible()
+        desktop.get_by_role("button",name="다음 주").click()
+        desktop.get_by_label("집계 항목").select_option("processed")
+        expect(desktop.get_by_role("table").get_by_text("예약 완료")).to_be_visible()
+        if screenshots:
+            desktop.screenshot(path=str(screenshots/"weekly-report.png"),full_page=True)
+        desktop.get_by_role("table").get_by_role("button",name="#",exact=False).click()
+        expect(desktop.locator(".detail-panel .status-reserved")).to_be_visible()
+
         desktop.get_by_role("link",name="재고 현황").click()
         row = desktop.get_by_role("row").filter(has_text="서울 본사").filter(has_text="MON-24")
         expect(row).to_contain_text("5개")
@@ -66,6 +81,7 @@ def flow(url, executable=None, screenshots=None):
         if screenshots:
             desktop.screenshot(path=str(screenshots/"evaluation.png"),full_page=True)
         mobile = browser.new_page(viewport={"width":390,"height":844})
+        mobile.context.clear_cookies()
         mobile.goto(url)
         expect(mobile.get_by_role("heading",name="운영 요청 워크벤치")).to_be_visible()
         def assert_fits_viewport():
@@ -75,6 +91,18 @@ def flow(url, executable=None, screenshots=None):
         mobile.get_by_role("button",name="메뉴 열기").click()
         mobile.get_by_role("link",name="재고 현황").click()
         expect(mobile.get_by_role("heading",name="재고 현황")).to_be_visible()
+        assert_fits_viewport()
+        role = mobile.get_by_label("데모 역할 전환")
+        if role.input_value() != "requester":
+            role.select_option("requester")
+            expect(mobile.get_by_role("heading",name="운영 요청 워크벤치")).to_be_visible()
+        expect(role).to_have_value("requester")
+        expect(mobile.get_by_role("link",name="주간보고",include_hidden=True)).to_have_count(0)
+        role.select_option("reviewer")
+        expect(mobile.get_by_role("heading",name="요청 및 승인")).to_be_visible()
+        mobile.get_by_role("button",name="메뉴 열기").click()
+        mobile.get_by_role("link",name="주간보고").click()
+        expect(mobile.get_by_role("button",name="Markdown 내려받기")).to_be_visible()
         assert_fits_viewport()
         assert not errors and not external,(errors,external)
         print(f"Chromium {browser.version}: desktop and mobile workflow passed; 0 JS page errors, 0 off-origin browser requests.")

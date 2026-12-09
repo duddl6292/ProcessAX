@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Boxes, Check,
-  ChevronDown, ChevronRight, CircleHelp, ClipboardList, Clock3, FileText, FlaskConical,
+  CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Clock3, Download, FileText, FlaskConical,
   LayoutDashboard, Menu, Plus, Search, ShieldCheck, SquareStack, Workflow, X,
 } from 'lucide-react'
 import './styles.css'
@@ -20,6 +20,7 @@ const NAV = [
   ['inventory', '재고 현황', Boxes],
   ['knowledge', '규정 문서', BookOpen],
   ['audit', '감사 이력', ShieldCheck],
+  ['weekly', '주간보고', CalendarDays],
   ['evaluation', '검색 평가', FlaskConical],
 ]
 const EXAMPLES = [
@@ -263,6 +264,105 @@ function Audit({events,onDetail}) {
     </section></>
 }
 
+const REPORT_GROUPS = [
+  ['received', '접수', '이 주에 제출한 요청', ClipboardList],
+  ['processed', '검토 처리', '이 주에 검토 결과가 기록된 요청', Check],
+  ['pending', '승인 대기', '집계 기준 시점까지 결과가 없는 요청', Clock3],
+]
+const REPORT_OUTCOMES = ['reserved', 'purchase_review', 'rejected', 'stock_conflict']
+const reportTime = new Intl.DateTimeFormat('ko-KR', {
+  year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul',
+})
+
+function adjacentWeek(week, days) {
+  const start = new Date(`${week}T00:00:00Z`)
+  start.setUTCDate(start.getUTCDate() + days)
+  return start.toISOString().slice(0,10)
+}
+
+function reportSummary(report) {
+  const outcomes = REPORT_OUTCOMES.map(key=>`${LABELS[key]} ${report.outcomes[key]}건`).join(' · ')
+  return `장비 요청 ${report.counts.received}건을 접수했고, ${report.counts.processed}건을 검토 처리했습니다. 처리 내역은 ${outcomes}이며, 승인 대기는 ${report.counts.pending}건입니다.`
+}
+
+function downloadWeeklyReport(report) {
+  const lines = [
+    '# 장비 운영 주간보고 초안', '',
+    `기간 ${report.week_start} ~ ${report.week_end} (한국시간)`, '', reportSummary(report), '',
+    '## 담당자 검토', '', '- 특이사항 및 다음 조치', '', '## 감사 이력 근거', '',
+  ]
+  for (const [key, label] of REPORT_GROUPS) {
+    lines.push(`### ${label} (${report.counts[key]}건)`, '')
+    for (const event of report.evidence[key]) {
+      lines.push(`- 요청 ${event.request_id} · ${LABELS[event.event]} · ${reportTime.format(new Date(event.created_at))} · 감사 이벤트 ${event.id}`)
+    }
+    lines.push('')
+  }
+  const url = URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `장비_운영_주간보고_${report.week_start}.md`
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+
+function WeeklyReport({week,onWeek,onDetail}) {
+  const [report,setReport] = useState(null)
+  const [error,setError] = useState('')
+  const [reload,setReload] = useState(0)
+  const [group,setGroup] = useState('received')
+
+  useEffect(()=>{
+    let active = true
+    setError('')
+    api('/reports/weekly' + (week ? `?week=${week}` : '')).then(data=>{
+      if (active) setReport(data)
+    }).catch(failure=>{
+      if (active) setError(failure.message)
+    })
+    return ()=>{active=false}
+  },[week,reload])
+
+  const visible = report && report.week_start === (week || report.current_week_start) ? report : null
+  const isCurrent = report?.week_start === report?.current_week_start
+  function navigate(next) {
+    setError('')
+    onWeek(next)
+  }
+
+  return <>
+    <div className="page-intro"><div><h1>주간보고</h1><p>한 주에 접수한 요청과 검토 결과를 확인하고 공유용 초안을 내려받습니다.</p></div></div>
+    <section className="panel table-panel">
+      <PanelTitle icon={CalendarDays} title={visible ? `${visible.week_start} ~ ${visible.week_end}` : '보고 기간'}
+        action={<div className="buttons weekly-controls">
+          <button className="secondary" aria-label="이전 주" disabled={!visible} onClick={()=>navigate(adjacentWeek(visible.week_start,-7))}><ChevronLeft size={15}/>이전 주</button>
+          <button className="secondary" aria-label="다음 주" disabled={!visible || isCurrent} onClick={()=>navigate(adjacentWeek(visible.week_start,7))}>다음 주<ChevronRight size={15}/></button>
+        </div>}/>
+      <p className="table-note">한국시간 월요일부터 일요일까지 집계합니다. {visible && (isCurrent ? '이번 주 승인 대기는 현재 기준입니다.' : '승인 대기는 일요일이 끝나는 시점 기준입니다.')}</p>
+      {error && <div className="weekly-feedback" role="alert">{error} <button className="secondary" onClick={()=>{setError('');setReload(value=>value+1)}}>다시 조회</button>{week && <button className="secondary" onClick={()=>navigate('')}>이번 주</button>}</div>}
+      {!visible && !error && <p className="table-note" role="status">보고서를 불러오는 중입니다.</p>}
+    </section>
+    {visible && <>
+      <div className="metrics">{REPORT_GROUPS.map(([key,label,description,Icon])=><div className="metric" key={key}>
+        <div className="metric-top">{label}<span className="metric-icon"><Icon size={17}/></span></div>
+        <div className="metric-value">{visible.counts[key]}<span>건</span></div><p>{description}</p>
+      </div>)}</div>
+      <section className="panel table-panel">
+        <PanelTitle icon={FileText} title="보고 초안" action={<button className="secondary" onClick={()=>downloadWeeklyReport(visible)}><Download size={15}/>Markdown 내려받기</button>}/>
+        <p className="weekly-summary">{reportSummary(visible)}</p>
+      </section>
+      <section className="panel table-panel">
+        <PanelTitle icon={ShieldCheck} title="집계 근거" action={<select value={group} onChange={event=>setGroup(event.target.value)} aria-label="집계 항목">
+          {REPORT_GROUPS.map(([key,label])=><option key={key} value={key}>{label} ({visible.counts[key]}건)</option>)}
+        </select>}/>
+        {visible.evidence[group].length ? <div className="table-scroll"><table><thead><tr><th>시각 (한국시간)</th><th>요청</th><th>감사 이벤트</th></tr></thead>
+          <tbody>{visible.evidence[group].map(event=><tr key={event.id}><td>{reportTime.format(new Date(event.created_at))}</td><td><button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button></td><td><Status value={event.event}/></td></tr>)}</tbody></table></div>
+          : <Empty icon={ShieldCheck} title="해당 항목의 이력이 없습니다"/>}
+      </section>
+    </>}
+  </>
+}
+
 function Evaluation({measurement}) {
   const [selected,setSelected] = useState('hybrid')
   const [onlyMisses,setOnlyMisses] = useState(false)
@@ -287,6 +387,7 @@ function App() {
   const [health,setHealth] = useState(null)
   const [snapshot,setSnapshot] = useState({requests:[],inventory:[],policies:[],events:[],choices:{items:{},sites:{}}})
   const [detail,setDetail] = useState(null)
+  const [reportWeek,setReportWeek] = useState('')
   const [measurement,setMeasurement] = useState(null)
   const [busy,setBusy] = useState(false)
   const [flash,setFlash] = useState(null)
@@ -348,6 +449,7 @@ function App() {
     setSwitching(true)
     setFlash(null)
     setDetail(null)
+    setReportWeek('')
     try {
       const updated = await api('/demo/session',{persona:event.target.value})
       setActor(updated)
@@ -370,7 +472,7 @@ function App() {
   return <div className="shell">
     <aside className={'sidebar'+(mobile?' mobile-open':'')}>
       <a href="#overview" className="brand" onClick={e=>{e.preventDefault();open('overview')}}><div className="brand-icon"><SquareStack size={24}/></div><div><strong>Ops Workbench</strong><span>사내 운영 지원</span></div></a>
-      <nav aria-label="메인 메뉴">{NAV.map(([id,label,Icon])=><a key={id} href={'#'+id} onClick={event=>{event.preventDefault();open(id)}} aria-current={id===page?'page':undefined}><Icon size={18}/><span>{label}</span>{id===page&&<ChevronRight size={15} className="nav-arrow"/>}</a>)}</nav>
+      <nav aria-label="메인 메뉴">{NAV.filter(([id])=>id!=='weekly'||actor?.role==='reviewer').map(([id,label,Icon])=><a key={id} href={'#'+id} onClick={event=>{event.preventDefault();open(id)}} aria-current={id===page?'page':undefined}><Icon size={18}/><span>{label}</span>{id===page&&<ChevronRight size={15} className="nav-arrow"/>}</a>)}</nav>
       <div className="sidebar-foot"><div className="environment"><span className="environment-icon"><Activity size={16}/></span><div><strong>포트폴리오 데모</strong><span>{health?.database||'연결 확인 중'} · 가상 데이터</span></div></div></div>
     </aside>
     {mobile&&<button className="overlay" aria-label="메뉴 닫기" onClick={()=>setMobile(false)}/>}
@@ -387,6 +489,7 @@ function App() {
         {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}
+        {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
         {page==='evaluation' && <Evaluation measurement={measurement}/>}
       </>}
       </main>

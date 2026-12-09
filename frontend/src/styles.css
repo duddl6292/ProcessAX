@@ -146,6 +146,9 @@ tbody tr:hover {background:#fbfdfc}
 .document-card small {font-size:10px}
 .checkbox {font-size:11px;display:flex;align-items:center;gap:3px;white-space:nowrap}
 .table-note {padding:10px 16px;font-size:11px;color:var(--muted)}
+.weekly-controls {flex-wrap:wrap;justify-content:flex-end}
+.weekly-summary,.weekly-feedback {padding:0 16px 15px;font-size:13px;line-height:1.7;word-break:keep-all}
+.weekly-feedback {color:#8f352b}
 .flash {margin-bottom:15px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:9px;font-size:12px;border-radius:8px}
 .flash.success {background:#def1e9;border:1px solid #bdded0;color:#11574c}
 .flash.error,.inline-error {color:#8f352b}

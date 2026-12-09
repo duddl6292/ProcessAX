@@ -1,6 +1,7 @@
 """Demo-only web API. All inventory and policy records are fictional."""
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import date
 import hashlib
 import hmac
 import os
@@ -24,6 +25,7 @@ from .model import Model
 from .publication import DocumentInput, build_document
 from .retrieval import documents, retrieve
 from .store import Store, json_value
+from .weekly_report import weekly_report
 from .workflow import Workflows
 
 ASSETS = Path(__file__).with_name("web")
@@ -188,6 +190,12 @@ def create_app(root=None, dsn=None, enable_gemini=None):
     @app.get("/api/audit")
     def audit(actor: Actor = Depends(actor_from_cookie)):
         return app.state.store.audit(actor)
+
+    @app.get("/api/reports/weekly")
+    def report(week: date | None = None, actor: Actor = Depends(actor_from_cookie)):
+        if actor.role != "reviewer":
+            raise DomainError("report_forbidden", "운영 승인자만 주간보고를 확인할 수 있습니다.", 403)
+        return weekly_report(app.state.store, week)
 
     @app.get("/api/evaluation")
     def evaluation(actor: Actor = Depends(actor_from_cookie)):

@@ -39,6 +39,7 @@ SCHEMA = (
     )""",
     "CREATE INDEX IF NOT EXISTS idx_requests_actor_time ON requests(actor,updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_request_time ON audit_events(request_id,created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_events(event,created_at)",
 )
 
 
@@ -287,3 +288,26 @@ class Store:
             rows = self.execute(con,"""SELECT e.* FROM audit_events e JOIN requests r ON r.id=e.request_id
                                       WHERE """+" AND ".join(clause)+ " ORDER BY e.created_at DESC LIMIT 75",values).fetchall()
         return [dict(row) | {"metadata":json.loads(row["metadata"])} for row in rows]
+
+    def weekly_activity(self, start_utc: str, end_utc: str):
+        decisions = tuple(sorted(TERMINAL))
+        parameters = ",".join("?" for _ in decisions)
+        # One statement keeps activity and the closing backlog in the same database snapshot.
+        query = f"""
+            SELECT id, request_id, event, created_at
+            FROM audit_events
+            WHERE event IN ('submitted',{parameters}) AND created_at >= ? AND created_at < ?
+            UNION ALL
+            SELECT submitted.id, submitted.request_id, 'pending', submitted.created_at
+            FROM audit_events AS submitted
+            WHERE submitted.event = 'submitted' AND submitted.created_at < ?
+              AND NOT EXISTS (
+                SELECT 1 FROM audit_events AS decision
+                WHERE decision.request_id = submitted.request_id
+                  AND decision.event IN ({parameters}) AND decision.created_at < ?
+              )
+            ORDER BY created_at DESC, request_id, event
+        """
+        with self.connection() as con:
+            rows = self.execute(con,query,(*decisions,start_utc,end_utc,end_utc,*decisions,end_utc)).fetchall()
+        return [dict(row) for row in rows]

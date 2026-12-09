@@ -10,7 +10,7 @@ ZIP을 풀고 해당 폴더에서 PowerShell을 연다. Python 3.12가 필요하
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\dist\internal_ops_workbench-0.1.0-py3-none-any.whl
+.\.venv\Scripts\python.exe -m pip install .\dist\internal_ops_workbench-0.2.0-py3-none-any.whl
 .\.venv\Scripts\python.exe -m opsworkbench
 ```
 
@@ -23,6 +23,13 @@ py -3.12 -m venv .venv
 3. 요청을 열고 검토 메모를 작성한 뒤 **요청 승인**을 누른다. **예약 완료**, 현재 가용 7대, 감사 이력을 확인한다.
 4. **규정 문서**에서 현행/이전 버전을 비교하거나 승인자 역할로 가상 보충 Markdown을 등록한다. 같은 문서 코드에 새 버전을 등록하면 이전 버전이 검색에서 빠진다.
 5. **검색 평가**에서 두 방식의 결과를 비교하고 **실패만** 필터를 눌러 실패 질의를 확인한다.
+6. 운영 승인자 메뉴의 **주간보고**에서 해당 주의 접수, 검토 처리, 승인 대기를 확인한다. 집계 근거에서 요청을 열어 감사 이력을 대조한 뒤 보고 초안을 Markdown으로 내려받는다.
+
+## 주간보고
+
+팀장이 운영 업무량과 후속 조치를 확인할 때 사용한다. 보고서는 애플리케이션 DB의 승인 감사 이력을 읽고 한국시간 월요일 0시부터 다음 월요일 0시 직전까지 집계한다. 금요일 접수 후 다음 주 월요일에 승인하면 지난주 접수와 이번 주 검토 처리에 각각 1건으로 표시된다. 승인 대기는 해당 주의 집계 종료 시점까지 검토 결과가 없는 요청이다. 이번 주 수치는 조회 시점에 기록된 이벤트로 계산한다.
+
+검토 처리는 예약 완료, 구매 검토 접수, 반려, 재고 변경을 포함한다. Markdown 초안은 검토 담당자가 특이사항과 다음 조치를 작성할 수 있도록 내려받는다. v0.1과 같은 폴더의 기존 SQLite 데이터 폴더를 사용하면 이전 감사 이력도 조회할 수 있다. [주간보고 설계](docs/weekly_report.md)
 
 두 데모 역할은 실제 인증을 시뮬레이션한다. 합성 자료와 시연 전용 루프백 환경에서 사용한다.
 
@@ -43,7 +50,7 @@ SQLite는 즉시 실습할 수 있는 기본 실행 환경이다. PostgreSQL과 
 docker compose up --build
 ```
 
-Compose는 PostgreSQL을 내부 네트워크에 두고 웹만 컴퓨터의 127.0.0.1에 바인딩한다. Docker 구성과 GitHub CI 정의는 제공한다. 개발 시에는 Docker 대신 임시 PostgreSQL/pgvector 서버에서 API·동시 처리·체크포인트를 검증했다. CI YAML 자체는 GitHub에 반영하지 않았다. Linux의 `.[dev]`에 포함된 pgserver는 테스트용 임시 서버를 제공한다.
+Compose는 PostgreSQL을 내부 네트워크에 두고 웹만 컴퓨터의 127.0.0.1에 바인딩한다. 개발 시에는 임시 PostgreSQL/pgvector 서버에서 API·동시 처리·체크포인트를 검증했다. GitHub Actions는 빌드와 테스트를 실행한다. Linux의 `.[dev]`에 포함된 pgserver는 테스트용 임시 서버를 제공한다.
 
 ## Gemini 단계 실행
 
