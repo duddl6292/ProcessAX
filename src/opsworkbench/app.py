@@ -63,7 +63,7 @@ def create_app(root=None, dsn=None, enable_gemini=None):
     root = Path(root or os.getenv("OPS_DATA_DIR",".workbench"))
     dsn = dsn or os.getenv("OPS_DATABASE_URL")
     use_gemini = enable_gemini if enable_gemini is not None else os.getenv("OPS_ENABLE_GEMINI") == "1"
-    key = os.getenv("GOOGLE_API_KEY") if use_gemini else None
+    key = os.getenv("GOOGLE_API_KEY", "").strip() if use_gemini else None
     if use_gemini and not key:
         raise RuntimeError("OPS_ENABLE_GEMINI=1 requires GOOGLE_API_KEY.")
     secret = (os.getenv("OPS_DEMO_SESSION_SECRET") or secrets.token_urlsafe(32)).encode()

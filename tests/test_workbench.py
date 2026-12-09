@@ -277,8 +277,8 @@ def test_weekly_report_uses_korean_week_and_past_backlog(client,monkeypatch):
     assert client.get(endpoint,params={"week":"2026-01-13"}).status_code == 422
 
 
-@pytest.mark.parametrize("variant", ["valid", "wrong_source", "invented_topic", "number", "timeout"])
-def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant):
+@pytest.mark.parametrize("variant", ["valid", "wrong_source", "invented_topic", "number", "timeout", "invalid_key"])
+def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplog):
     endpoint = "/api/reports/weekly/draft"
     assert client.post(endpoint).status_code == 401
     session(client)
@@ -301,6 +301,11 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant):
             prompts.append(external)
             if variant == "timeout":
                 raise TimeoutError
+            if variant == "invalid_key":
+                provider_error = ValueError("raw provider response")
+                provider_error.code = 400
+                provider_error.details = {"error":{"details":[{"reason":"API_KEY_INVALID"}]}}
+                raise RuntimeError("provider wrapper") from provider_error
             return {"actions":[{
                 "topic":"reserved" if variant == "invented_topic" else "purchase_review",
                 "text":"요청 99건을 발주하세요." if variant == "number" else "품목별 견적과 비용 코드를 확인하세요.",
@@ -316,6 +321,9 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant):
     draft = result.pop("draft")
     assert result == before == client.get("/api/reports/weekly").json()
     assert draft["provider"] == ("gemini" if variant == "valid" else "rules_fallback")
+    if variant == "invalid_key":
+        assert "weekly draft unavailable: api_key_invalid" in caplog.text
+        assert "raw provider response" not in caplog.text
     [action] = draft["actions"]
     assert action["topic"] == "purchase_review" and action["count"] == 1
     assert action["events"] == before["evidence"]["processed"]

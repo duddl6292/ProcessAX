@@ -16,6 +16,27 @@ COUNTS = re.compile(NUMBER + r"\s*(?:대|개|세트|장)(?=\s|씩|를|을|가|�
 PEOPLE = re.compile(NUMBER + r"\s*(?:명|인)(?=\s|에게|당|이|을|만|씩|[?.,]|$)")
 
 
+def gemini_error_code(error: Exception) -> str:
+    """Identify common API failures without logging response bodies or credentials."""
+    response_error = error.__cause__ or error
+    body = getattr(response_error, "details", None)
+    if isinstance(body, dict):
+        body = body.get("error", body)
+        if isinstance(body, dict) and isinstance(body.get("details"), list):
+            for detail in body["details"]:
+                if isinstance(detail, dict) and detail.get("reason") in ("API_KEY_INVALID", "API_KEY_EXPIRED"):
+                    return "api_key_invalid"
+    if getattr(response_error, "status", None) == "FAILED_PRECONDITION":
+        return "failed_precondition"
+    return {
+        400: "invalid_request",
+        401: "api_key_invalid",
+        403: "permission_denied",
+        404: "model_not_found",
+        429: "rate_limited",
+    }.get(getattr(response_error, "code", None), type(error).__name__)
+
+
 def as_number(value):
     return int(value) if value.isascii() and value.isdecimal() else NUMBERS[value]
 
@@ -101,7 +122,7 @@ class Model:
                 intent = Intent(**data,purpose=baseline.purpose,ambiguous=candidate.ambiguous)
                 provider = "gemini"
             except Exception as error:
-                logger.warning("intent provider fallback: %s",type(error).__name__)
+                logger.warning("intent provider fallback: %s",gemini_error_code(error))
                 provider = "rules_fallback"
         changes = {field:value for field,value in overrides.items() if value is not None}
         if {"site","sku","quantity"} <= changes.keys():
@@ -125,5 +146,5 @@ class Model:
             if draft.summary.strip() and draft.sources and set(draft.sources) <= source_ids:
                 return draft.model_dump()
         except Exception as error:
-            logger.warning("summary unavailable: %s",type(error).__name__)
+            logger.warning("summary unavailable: %s",gemini_error_code(error))
         return None

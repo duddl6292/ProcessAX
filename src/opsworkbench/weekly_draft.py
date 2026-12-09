@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .model import gemini_error_code
 from .retrieval import retrieve
 from .weekly_report import weekly_report
 
@@ -89,7 +90,7 @@ def suggest_actions(model, actions):
                 return None
         return by_topic
     except Exception as error:
-        logger.warning("weekly draft unavailable: %s", type(error).__name__)
+        logger.warning("weekly draft unavailable: %s", gemini_error_code(error))
         return None
 
 
