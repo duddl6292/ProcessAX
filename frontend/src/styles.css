@@ -149,6 +149,14 @@ tbody tr:hover {background:#fbfdfc}
 .weekly-controls {flex-wrap:wrap;justify-content:flex-end}
 .weekly-summary,.weekly-feedback {padding:0 16px 15px;font-size:13px;line-height:1.7;word-break:keep-all}
 .weekly-feedback {color:#8f352b}
+.weekly-follow-ups {display:grid;gap:10px;padding:2px 16px 16px}
+.weekly-draft-meta {display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.weekly-action {padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--light);min-width:0}
+.weekly-action h3 {font-size:14px;margin-bottom:5px}
+.weekly-action p {font-size:13px;line-height:1.65;word-break:keep-all;margin-bottom:8px}
+.weekly-event-list {margin-top:8px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.weekly-event-list summary {cursor:pointer;color:var(--accent)}
+.weekly-event-list ul {padding:6px 0 0 17px}
 .flash {margin-bottom:15px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:9px;font-size:12px;border-radius:8px}
 .flash.success {background:#def1e9;border:1px solid #bdded0;color:#11574c}
 .flash.error,.inline-error {color:#8f352b}

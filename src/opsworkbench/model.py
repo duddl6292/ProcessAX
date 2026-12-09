@@ -77,9 +77,9 @@ class Model:
                                                  request_timeout=12,retries=0,temperature=.1,max_tokens=400)
             self.name = model_name
 
-    def invoke(self, schema, messages):
+    def invoke(self, schema, messages, **generation_options):
         with tracing_context(enabled=False):
-            return self.client.with_structured_output(schema).invoke(messages)
+            return self.client.with_structured_output(schema).invoke(messages, **generation_options)
 
     def parse(self, question, overrides):
         baseline = baseline_intent(question)

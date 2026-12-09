@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Boxes, Check,
   CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Clock3, Download, FileText, FlaskConical,
-  LayoutDashboard, Menu, Plus, Search, ShieldCheck, SquareStack, Workflow, X,
+  LayoutDashboard, Menu, Plus, Search, ShieldCheck, Sparkles, SquareStack, Workflow, X,
 } from 'lucide-react'
 import './styles.css'
 
@@ -270,6 +270,7 @@ const REPORT_GROUPS = [
   ['pending', '승인 대기', '집계 기준 시점까지 결과가 없는 요청', Clock3],
 ]
 const REPORT_OUTCOMES = ['reserved', 'purchase_review', 'rejected', 'stock_conflict']
+const DRAFT_PROVIDERS = {gemini:'Gemini', rules:'규칙 기반', rules_fallback:'규칙 기반 대체'}
 const reportTime = new Intl.DateTimeFormat('ko-KR', {
   year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul',
 })
@@ -285,16 +286,32 @@ function reportSummary(report) {
   return `장비 요청 ${report.counts.received}건을 접수했고, ${report.counts.processed}건을 검토 처리했습니다. 처리 내역은 ${outcomes}이며, 승인 대기는 ${report.counts.pending}건입니다.`
 }
 
+function reportEvent(event) {
+  return `${LABELS[event.event]} · ${reportTime.format(new Date(event.created_at))} · 감사 이벤트 ${event.id}`
+}
+
 function downloadWeeklyReport(report) {
   const lines = [
     '# 장비 운영 주간보고 초안', '',
     `기간 ${report.week_start} ~ ${report.week_end} (한국시간)`, '', reportSummary(report), '',
-    '## 담당자 검토', '', '- 특이사항 및 다음 조치', '', '## 감사 이력 근거', '',
   ]
+  if (report.draft?.actions.length) {
+    lines.push(`## 후속 조치 초안 (${DRAFT_PROVIDERS[report.draft.provider]})`, '')
+    for (const action of report.draft.actions) {
+      lines.push(`- **${action.label} ${action.count}건** · ${action.text}`)
+      for (const source of action.sources) {
+        lines.push(`  - 규정 ${source.document} · ${source.heading} · ${source.ref}`)
+        lines.push(`    > ${source.excerpt}`)
+      }
+      for (const event of action.events) lines.push(`  - 근거 요청 ${event.request_id} · ${reportEvent(event)}`)
+    }
+    lines.push('')
+  }
+  lines.push('## 담당자 검토', '', '- 특이사항 및 다음 조치', '', '## 감사 이력 근거', '')
   for (const [key, label] of REPORT_GROUPS) {
     lines.push(`### ${label} (${report.counts[key]}건)`, '')
     for (const event of report.evidence[key]) {
-      lines.push(`- 요청 ${event.request_id} · ${LABELS[event.event]} · ${reportTime.format(new Date(event.created_at))} · 감사 이벤트 ${event.id}`)
+      lines.push(`- 요청 ${event.request_id} · ${reportEvent(event)}`)
     }
     lines.push('')
   }
@@ -306,11 +323,32 @@ function downloadWeeklyReport(report) {
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 
-function WeeklyReport({week,onWeek,onDetail}) {
+function WeeklyFollowUps({draft,onDetail}) {
+  if (draft.provider === 'empty') return <p className="weekly-summary" role="status">근거로 삼을 검토 결과나 승인 대기 요청이 없습니다.</p>
+  return <div className="weekly-follow-ups">
+    <div className="weekly-draft-meta" role="status"><span className="plain-badge">{DRAFT_PROVIDERS[draft.provider]}</span>
+      <span>{draft.provider==='rules_fallback' ? 'Gemini 초안을 사용할 수 없어 규정에 따른 초안을 표시했습니다.' : '규정과 감사 이력을 대조한 뒤 공유하세요.'}</span></div>
+    {draft.actions.map(action=><article className="weekly-action" key={action.topic}>
+      <h3>{action.label} {action.count}건</h3>
+      <p>{action.text}</p>
+      <SourceRows sources={action.sources}/>
+      <details className="weekly-event-list">
+        <summary>근거 요청 {action.events.length}건 보기</summary>
+        <ul>{action.events.map(event=><li key={event.id}>
+          <button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button> · {reportEvent(event)}
+        </li>)}</ul>
+      </details>
+    </article>)}
+  </div>
+}
+
+function WeeklyReport({week,onWeek,onDetail,lastDraft,onDraft}) {
   const [report,setReport] = useState(null)
   const [error,setError] = useState('')
   const [reload,setReload] = useState(0)
   const [group,setGroup] = useState('received')
+  const [drafting,setDrafting] = useState(false)
+  const [draftError,setDraftError] = useState('')
 
   useEffect(()=>{
     let active = true
@@ -324,10 +362,26 @@ function WeeklyReport({week,onWeek,onDetail}) {
   },[week,reload])
 
   const visible = report && report.week_start === (week || report.current_week_start) ? report : null
+  const draft = visible?.draft || (lastDraft?.week_start === visible?.week_start &&
+    JSON.stringify(lastDraft?.evidence) === JSON.stringify(visible?.evidence) ? lastDraft?.draft : null)
   const isCurrent = report?.week_start === report?.current_week_start
   function navigate(next) {
     setError('')
+    setDraftError('')
     onWeek(next)
+  }
+  async function generateDraft() {
+    setDrafting(true)
+    setDraftError('')
+    try {
+      const generated = await api(`/reports/weekly/draft?week=${visible.week_start}`,{})
+      setReport(generated)
+      onDraft(generated)
+    } catch (failure) {
+      setDraftError(failure.message)
+    } finally {
+      setDrafting(false)
+    }
   }
 
   return <>
@@ -335,8 +389,8 @@ function WeeklyReport({week,onWeek,onDetail}) {
     <section className="panel table-panel">
       <PanelTitle icon={CalendarDays} title={visible ? `${visible.week_start} ~ ${visible.week_end}` : '보고 기간'}
         action={<div className="buttons weekly-controls">
-          <button className="secondary" aria-label="이전 주" disabled={!visible} onClick={()=>navigate(adjacentWeek(visible.week_start,-7))}><ChevronLeft size={15}/>이전 주</button>
-          <button className="secondary" aria-label="다음 주" disabled={!visible || isCurrent} onClick={()=>navigate(adjacentWeek(visible.week_start,7))}>다음 주<ChevronRight size={15}/></button>
+          <button className="secondary" aria-label="이전 주" disabled={!visible || drafting} onClick={()=>navigate(adjacentWeek(visible.week_start,-7))}><ChevronLeft size={15}/>이전 주</button>
+          <button className="secondary" aria-label="다음 주" disabled={!visible || isCurrent || drafting} onClick={()=>navigate(adjacentWeek(visible.week_start,7))}>다음 주<ChevronRight size={15}/></button>
         </div>}/>
       <p className="table-note">한국시간 월요일부터 일요일까지 집계합니다. {visible && (isCurrent ? '이번 주 승인 대기는 현재 기준입니다.' : '승인 대기는 일요일이 끝나는 시점 기준입니다.')}</p>
       {error && <div className="weekly-feedback" role="alert">{error} <button className="secondary" onClick={()=>{setError('');setReload(value=>value+1)}}>다시 조회</button>{week && <button className="secondary" onClick={()=>navigate('')}>이번 주</button>}</div>}
@@ -347,9 +401,14 @@ function WeeklyReport({week,onWeek,onDetail}) {
         <div className="metric-top">{label}<span className="metric-icon"><Icon size={17}/></span></div>
         <div className="metric-value">{visible.counts[key]}<span>건</span></div><p>{description}</p>
       </div>)}</div>
-      <section className="panel table-panel">
-        <PanelTitle icon={FileText} title="보고 초안" action={<button className="secondary" onClick={()=>downloadWeeklyReport(visible)}><Download size={15}/>Markdown 내려받기</button>}/>
+      <section className="panel table-panel" aria-busy={drafting}>
+        <PanelTitle icon={FileText} title="보고 초안" action={<div className="buttons weekly-controls">
+          <button className="primary" onClick={generateDraft} disabled={drafting}><Sparkles size={15}/>{drafting?'작성 중…':'후속 조치 초안 만들기'}</button>
+          <button className="secondary" onClick={()=>downloadWeeklyReport({...visible,draft})} disabled={drafting}><Download size={15}/>Markdown 내려받기</button>
+        </div>}/>
         <p className="weekly-summary">{reportSummary(visible)}</p>
+        {draftError && <p className="weekly-feedback" role="alert">{draftError}</p>}
+        {draft && <WeeklyFollowUps draft={draft} onDetail={onDetail}/>}
       </section>
       <section className="panel table-panel">
         <PanelTitle icon={ShieldCheck} title="집계 근거" action={<select value={group} onChange={event=>setGroup(event.target.value)} aria-label="집계 항목">
@@ -388,6 +447,7 @@ function App() {
   const [snapshot,setSnapshot] = useState({requests:[],inventory:[],policies:[],events:[],choices:{items:{},sites:{}}})
   const [detail,setDetail] = useState(null)
   const [reportWeek,setReportWeek] = useState('')
+  const [lastDraft,setLastDraft] = useState(null)
   const [measurement,setMeasurement] = useState(null)
   const [busy,setBusy] = useState(false)
   const [flash,setFlash] = useState(null)
@@ -450,6 +510,7 @@ function App() {
     setFlash(null)
     setDetail(null)
     setReportWeek('')
+    setLastDraft(null)
     try {
       const updated = await api('/demo/session',{persona:event.target.value})
       setActor(updated)
@@ -489,7 +550,7 @@ function App() {
         {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}
-        {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
+        {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail} lastDraft={lastDraft} onDraft={setLastDraft}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
         {page==='evaluation' && <Evaluation measurement={measurement}/>}
       </>}
       </main>

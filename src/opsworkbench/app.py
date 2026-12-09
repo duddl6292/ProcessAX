@@ -25,6 +25,7 @@ from .model import Model
 from .publication import DocumentInput, build_document
 from .retrieval import documents, retrieve
 from .store import Store, json_value
+from .weekly_draft import weekly_draft
 from .weekly_report import weekly_report
 from .workflow import Workflows
 
@@ -191,11 +192,17 @@ def create_app(root=None, dsn=None, enable_gemini=None):
     def audit(actor: Actor = Depends(actor_from_cookie)):
         return app.state.store.audit(actor)
 
-    @app.get("/api/reports/weekly")
-    def report(week: date | None = None, actor: Actor = Depends(actor_from_cookie)):
+    def report_reviewer(actor: Actor = Depends(actor_from_cookie)):
         if actor.role != "reviewer":
             raise DomainError("report_forbidden", "운영 승인자만 주간보고를 확인할 수 있습니다.", 403)
+
+    @app.get("/api/reports/weekly", dependencies=[Depends(report_reviewer)])
+    def report(week: date | None = None):
         return weekly_report(app.state.store, week)
+
+    @app.post("/api/reports/weekly/draft", dependencies=[Depends(report_reviewer)])
+    def report_draft(week: date | None = None):
+        return weekly_draft(app.state.store, app.state.workflows.model, week)
 
     @app.get("/api/evaluation")
     def evaluation(actor: Actor = Depends(actor_from_cookie)):

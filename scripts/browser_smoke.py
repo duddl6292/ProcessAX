@@ -48,12 +48,20 @@ def flow(url, executable=None, screenshots=None):
 
         desktop.get_by_role("link",name="주간보고").click()
         expect(desktop.get_by_text("장비 요청 1건을 접수했고, 1건을 검토 처리했습니다.",exact=False)).to_be_visible()
+        desktop.get_by_role("button",name="후속 조치 초안 만들기").click()
+        expect(desktop.get_by_text("규칙 기반",exact=True)).to_be_visible()
+        desktop.get_by_text("검토 이력 · 제2조",exact=False).click()
+        expect(desktop.get_by_text("운영 승인자는 요청 식별자",exact=False)).to_be_visible()
+        desktop.get_by_text("근거 요청 1건 보기",exact=True).click()
+        expect(desktop.locator(".weekly-event-list").get_by_text("감사 이벤트",exact=False)).to_be_visible()
         with desktop.expect_download() as report:
             desktop.get_by_role("button",name="Markdown 내려받기").click()
-        assert "예약 완료 1건" in report.value.path().read_text(encoding="utf-8")
+        report_text = report.value.path().read_text(encoding="utf-8")
+        assert "예약 완료 1건" in report_text and "AUDIT-v1/log" in report_text
         desktop.get_by_role("button",name="이전 주").click()
         expect(desktop.get_by_text("장비 요청 0건을 접수했고, 0건을 검토 처리했습니다.",exact=False)).to_be_visible()
         desktop.get_by_role("button",name="다음 주").click()
+        expect(desktop.get_by_text("규칙 기반",exact=True)).to_be_visible()
         desktop.get_by_label("집계 항목").select_option("processed")
         expect(desktop.get_by_role("table").get_by_text("예약 완료")).to_be_visible()
         if screenshots:

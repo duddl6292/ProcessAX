@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -274,6 +275,63 @@ def test_weekly_report_uses_korean_week_and_past_backlog(client,monkeypatch):
     assert any(row["id"] == proof["id"] and row["created_at"] == proof["created_at"] for row in original)
     assert client.get(endpoint).status_code == 200
     assert client.get(endpoint,params={"week":"2026-01-13"}).status_code == 422
+
+
+@pytest.mark.parametrize("variant", ["valid", "wrong_source", "invented_topic", "number", "timeout"])
+def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant):
+    endpoint = "/api/reports/weekly/draft"
+    assert client.post(endpoint).status_code == 401
+    session(client)
+    assert client.post(endpoint).status_code == 403
+    request_id = client.post("/api/requests",json={"key":str(uuid4()),
+        "question":"대전 노트북 1대 신청 WEEKLY-PRIVATE"}).json()["id"]
+    assert client.post(f"/api/requests/{request_id}/submit",json={}).json()["status"] == "pending"
+    session(client,"reviewer")
+    assert client.post(f"/api/requests/{request_id}/decision",json={"approve":True,"note":"WEEKLY-NOTE"}).json()["status"] == "purchase_review"
+    client.post("/api/knowledge/documents",json={"title":"보충 규정","code":"WEEKLY-MEMO","version":"1.0",
+        "visibility":"reviewer","markdown":"## 구매 검토\n견적과 구매 목적의 WEEKLY-SUPPLEMENT 값을 확인한다."}).raise_for_status()
+    before = client.get("/api/reports/weekly").json()
+
+    class DraftClient:
+        def with_structured_output(self,schema):
+            return self
+
+        def invoke(self,messages,**kwargs):
+            external = messages[-1][1]
+            prompts.append(external)
+            if variant == "timeout":
+                raise TimeoutError
+            return {"actions":[{
+                "topic":"reserved" if variant == "invented_topic" else "purchase_review",
+                "text":"요청 99건을 발주하세요." if variant == "number" else "품목별 견적과 비용 코드를 확인하세요.",
+                "sources":["AUDIT-v1/log" if variant == "wrong_source" else "BUY-v2/budget"],
+            }]}
+
+    prompts = []
+    client.app.state.workflows.model.client = DraftClient()
+    result = client.post(endpoint).json()
+    assert len(prompts) == 1
+    assert not any(value in prompts[0] for value in (request_id,"WEEKLY-PRIVATE","WEEKLY-NOTE","WEEKLY-SUPPLEMENT"))
+    assert set(json.loads(prompts[0])[0]["policies"]) == {"BUY-v2/shortage","BUY-v2/budget"}
+    draft = result.pop("draft")
+    assert result == before == client.get("/api/reports/weekly").json()
+    assert draft["provider"] == ("gemini" if variant == "valid" else "rules_fallback")
+    [action] = draft["actions"]
+    assert action["topic"] == "purchase_review" and action["count"] == 1
+    assert action["events"] == before["evidence"]["processed"]
+    assert any(source["ref"] == "BUY-v2/budget" for source in action["sources"])
+    assert ("품목별 견적과 비용 코드를 확인하세요." == action["text"]) == (variant == "valid")
+
+
+def test_empty_weekly_draft_skips_provider(client):
+    session(client,"reviewer")
+
+    class UnexpectedProvider:
+        def with_structured_output(self,schema):
+            pytest.fail("An empty report should not call Gemini")
+
+    client.app.state.workflows.model.client = UnexpectedProvider()
+    assert client.post("/api/reports/weekly/draft").json()["draft"] == {"provider":"empty","actions":[]}
 
 
 def test_unsubmitted_draft_is_private(client):
