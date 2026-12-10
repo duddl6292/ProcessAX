@@ -12,6 +12,7 @@ import time
 from typing import Literal
 from uuid import UUID
 
+from dotenv import dotenv_values
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -60,18 +61,21 @@ class DecisionInput(BaseModel):
 
 
 def create_app(root=None, dsn=None, enable_gemini=None):
-    root = Path(root or os.getenv("OPS_DATA_DIR",".workbench"))
-    dsn = dsn or os.getenv("OPS_DATABASE_URL")
-    use_gemini = enable_gemini if enable_gemini is not None else os.getenv("OPS_ENABLE_GEMINI") == "1"
-    key = os.getenv("GOOGLE_API_KEY", "").strip() if use_gemini else None
+    local = dotenv_values(Path.cwd() / ".env", encoding="utf-8-sig", interpolate=False)
+    settings = {**local, **os.environ}
+    root = Path(root or settings.get("OPS_DATA_DIR") or ".workbench")
+    dsn = dsn or settings.get("OPS_DATABASE_URL")
+    use_gemini = enable_gemini if enable_gemini is not None else settings.get("OPS_ENABLE_GEMINI") == "1"
+    key = (settings.get("GOOGLE_API_KEY") or "").strip() if use_gemini else None
     if use_gemini and not key:
         raise RuntimeError("OPS_ENABLE_GEMINI=1 requires GOOGLE_API_KEY.")
-    secret = (os.getenv("OPS_DEMO_SESSION_SECRET") or secrets.token_urlsafe(32)).encode()
+    model_name = settings.get("OPS_GEMINI_MODEL") or "gemini-3.6-flash"
+    secret = (settings.get("OPS_DEMO_SESSION_SECRET") or secrets.token_urlsafe(32)).encode()
 
     @asynccontextmanager
     async def lifespan(app):
         store = Store(root,dsn)
-        workflows = Workflows(store,Model(key,os.getenv("OPS_GEMINI_MODEL","gemini-3.6-flash")))
+        workflows = Workflows(store,Model(key,model_name))
         app.state.store = store
         app.state.workflows = workflows
         app.state.evaluation = evaluate(store)

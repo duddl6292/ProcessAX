@@ -213,6 +213,36 @@ def client(tmp_path):
         yield browser
 
 
+def test_app_reads_local_dotenv_with_shell_precedence(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ("OPS_ENABLE_GEMINI","OPS_GEMINI_MODEL","GOOGLE_API_KEY","OPS_DATABASE_URL"):
+        monkeypatch.delenv(name,raising=False)
+    (tmp_path/".env").write_text(
+        "OPS_ENABLE_GEMINI=1\nOPS_GEMINI_MODEL=gemini-from-file\nGOOGLE_API_KEY=example-file-key\n",
+        encoding="utf-8-sig",
+    )
+    observed = []
+
+    def fake_model(key,model_name):
+        observed.append((key,model_name))
+        model = Model()
+        model.name = model_name
+        return model
+
+    monkeypatch.setattr("opsworkbench.app.Model",fake_model)
+    with TestClient(create_app(tmp_path),base_url="http://localhost") as browser:
+        health = browser.get("/api/health").json()
+        assert health["cloud_generation"] is True
+        assert health["provider"] == "gemini-from-file"
+        assert "example-file-key" not in str(health)
+
+    monkeypatch.setenv("GOOGLE_API_KEY","example-shell-key")
+    monkeypatch.setenv("OPS_GEMINI_MODEL","gemini-from-shell")
+    with TestClient(create_app(tmp_path),base_url="http://localhost") as browser:
+        assert browser.get("/api/health").json()["provider"] == "gemini-from-shell"
+    assert observed == [("example-file-key","gemini-from-file"),("example-shell-key","gemini-from-shell")]
+
+
 def session(client,persona="requester"):
     return client.post("/api/demo/session",json={"persona":persona})
 

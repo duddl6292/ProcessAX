@@ -54,13 +54,23 @@ Compose는 PostgreSQL을 내부 네트워크에 두고 웹만 컴퓨터의 127.0
 
 ## Gemini 단계 실행
 
-가상 데이터만 사용한다. 키는 PowerShell 세션이나 환경 변수에 직접 설정하고 저장소 또는 프런트엔드에 넣지 않는다. 공식 무료 티어에서 현재 사용할 수 있는 모델을 확인한다.
+가상 데이터로 시연한다. 현재 작업 폴더의 `.env`에 API 키를 한 번 저장하면 다음 실행에서도 읽는다. Git과 Docker 빌드에서 `.env`를 제외하며, PowerShell 환경 변수와 같은 설정이 있으면 환경 변수가 우선한다. 공식 무료 티어에서 현재 사용할 수 있는 모델을 확인한다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install ".\dist\internal_ops_workbench-0.3.0-py3-none-any.whl[gemini]"
-$env:GOOGLE_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Gemini API key' -AsSecureString)).Password
-$env:OPS_ENABLE_GEMINI = "1"
-$env:OPS_GEMINI_MODEL = "gemini-3.6-flash"
+.\.venv\Scripts\python.exe -m pip install -e ".[gemini]"
+if (-not (Test-Path -LiteralPath '.env')) { Copy-Item .env.example .env }
+notepad .env
+```
+
+`.env`를 다음처럼 편집하고 마지막 값에는 본인의 키를 넣어 저장한다.
+
+```dotenv
+OPS_ENABLE_GEMINI=1
+OPS_GEMINI_MODEL=gemini-3.5-flash-lite
+GOOGLE_API_KEY=YOUR_API_KEY
+```
+
+```powershell
 .\.venv\Scripts\python.exe -m opsworkbench
 ```
 
