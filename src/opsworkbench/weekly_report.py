@@ -7,12 +7,17 @@ from .store import Store
 KST = timezone(timedelta(hours=9))
 
 
-def weekly_report(store: Store, week: date | None):
+def report_week(week: date | None) -> tuple[date, date]:
     today = datetime.now(KST).date()
     current_week = today - timedelta(days=today.weekday())
     start = current_week if week is None else week
     if start == date.min or start > current_week or start.weekday() != 0:
         raise DomainError("invalid_week", "이번 주 또는 지난 주의 월요일을 선택해 주세요.", 422)
+    return start, current_week
+
+
+def weekly_report(store: Store, week: date | None):
+    start, current_week = report_week(week)
     end = start + timedelta(days=7)
 
     def utc_boundary(day):

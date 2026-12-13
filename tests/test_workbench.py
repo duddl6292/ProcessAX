@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
+from fastapi.encoders import jsonable_encoder
 
 from opsworkbench.app import create_app
 from opsworkbench.domain import ACTORS, DomainError
@@ -14,6 +15,7 @@ from opsworkbench.model import Model, ModelIntent, PolicySummary, baseline_inten
 from opsworkbench.publication import DocumentInput, build_document
 from opsworkbench.retrieval import documents, retrieve
 from opsworkbench.store import Store
+from opsworkbench.weekly_draft import weekly_draft
 from opsworkbench.weekly_report import weekly_report
 from opsworkbench.workflow import Workflows
 
@@ -202,6 +204,22 @@ def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
             report = weekly_report(second,date(2026,1,5))
             assert report["counts"] == {"received":2,"processed":2,"pending":0}
             assert report["outcomes"]["stock_conflict"] == 1
+            draft = first.save_weekly_review(jsonable_encoder(weekly_draft(first,Model(),date(2026,1,5))))
+            draft_id = draft["review"]["draft_id"]
+
+            def attempt_finalize(store,note):
+                try:
+                    return store.finalize_weekly_review("2026-01-05",draft_id,{},note,REVIEWER)
+                except DomainError as exc:
+                    assert exc.code == "weekly_finalized"
+                    return None
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                attempts = [pool.submit(attempt_finalize,store,note)
+                            for store,note in ((first,"첫 검토"),(second,"두 번째 검토"))]
+                [winner] = [result for future in attempts if (result := future.result(timeout=15)) is not None]
+                assert winner["review"]["finalized_by"] == REVIEWER.id
+                assert first.weekly_review("2026-01-05") == winner
         finally:
             w1.close()
             w2.close()
@@ -378,6 +396,55 @@ def test_empty_weekly_draft_skips_provider(client):
 
     client.app.state.workflows.model.client = UnexpectedProvider()
     assert client.post("/api/reports/weekly/draft").json()["draft"] == {"provider":"empty","actions":[]}
+
+
+def test_weekly_review_finalizes_the_saved_snapshot_and_reopens(tmp_path,monkeypatch):
+    start = "2026-01-05"
+    params = {"week":start}
+    review = "/api/reports/weekly/review"
+    finalize = "/api/reports/weekly/finalize"
+    monkeypatch.setattr("opsworkbench.store.now",lambda:"2026-01-07T04:00:00.000000+00:00")
+
+    def submit(browser):
+        payload = {"key":str(uuid4()),"question":DEFAULT_QUERY}
+        request_id = browser.post("/api/requests",json=payload).json()["id"]
+        assert browser.post(f"/api/requests/{request_id}/submit",json={}).status_code == 200
+
+    with TestClient(create_app(tmp_path,enable_gemini=False),base_url="http://localhost") as browser:
+        assert browser.post(review,params=params).status_code == 401
+        session(browser)
+        submit(browser)
+        assert browser.post(review,params=params).status_code == 403
+        assert browser.post(finalize,json={"week":start,"draft_id":str(uuid4())}).status_code == 403
+        session(browser,"reviewer")
+        old = browser.post(review,params=params).json()
+        draft = browser.post(review,params=params).json()
+        assert browser.get(review,params=params).json() == draft
+        assert browser.post(finalize,json={"week":start,"draft_id":old["review"]["draft_id"]}).status_code == 409
+        payload = {"week":start,"draft_id":draft["review"]["draft_id"],
+                   "edits":{"pending":"운영 담당자와 장비 가용 여부를 다시 확인합니다."},"note":"팀 주간 회의에서 처리 예정"}
+        assert browser.post(finalize,json=payload | {"edits":{"reserved":"이 그룹은 초안에 없습니다."}}).status_code == 422
+        response = browser.post(finalize,json=payload)
+        assert response.status_code == 200
+        frozen = response.json()
+        assert frozen["review"]["finalized_by"] == REVIEWER.id
+        assert frozen["review"]["finalized_name"] == REVIEWER.name
+        assert frozen["review"]["finalized_at"] == "2026-01-07T04:00:00.000000+00:00"
+        assert frozen["review"]["note"] == payload["note"]
+        assert frozen["draft"]["actions"][0]["text"] == payload["edits"]["pending"]
+        assert frozen["draft"]["actions"][0]["sources"] == draft["draft"]["actions"][0]["sources"]
+        assert browser.post(finalize,json=payload).json() == frozen
+        assert browser.post(finalize,json=payload | {"note":"덮어쓸 수 없음"}).status_code == 409
+        assert browser.post(review,params=params).status_code == 409
+        session(browser)
+        submit(browser)
+        assert browser.get(review,params=params).status_code == 403
+
+    with TestClient(create_app(tmp_path,enable_gemini=False),base_url="http://localhost") as restarted:
+        session(restarted,"reviewer")
+        assert restarted.get("/api/reports/weekly",params=params).json()["counts"]["received"] == 2
+        assert restarted.get(review,params=params).json() == frozen
+        assert frozen["counts"]["received"] == 1
 
 
 def test_unsubmitted_draft_is_private(client):

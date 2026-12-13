@@ -291,14 +291,18 @@ function reportEvent(event) {
 }
 
 function downloadWeeklyReport(report) {
+  const review = report.review
+  const finalized = Boolean(review?.finalized_at)
   const lines = [
-    '# 장비 운영 주간보고 초안', '',
+    `# 장비 운영 주간보고 ${finalized ? '확정본' : '초안'}`, '',
     `기간 ${report.week_start} ~ ${report.week_end} (한국시간)`, '', reportSummary(report), '',
   ]
+  if (review) lines.push(`집계 스냅샷 생성 ${reportTime.format(new Date(review.created_at))}`, '')
+  if (finalized) lines.push(`확정 ${review.finalized_name} · ${reportTime.format(new Date(review.finalized_at))}`, '')
   if (report.draft?.actions.length) {
-    lines.push(`## 후속 조치 초안 (${DRAFT_PROVIDERS[report.draft.provider]})`, '')
+    lines.push(`## 후속 조치 (${DRAFT_PROVIDERS[report.draft.provider]}${finalized ? ' · 담당자 확정' : ' · 초안'})`, '')
     for (const action of report.draft.actions) {
-      lines.push(`- **${action.label} ${action.count}건** · ${action.text}`)
+      lines.push(`- **${action.label} ${action.count}건** · ${action.text.replace(/\r?\n/g,'\n  ')}`)
       for (const source of action.sources) {
         lines.push(`  - 규정 ${source.document} · ${source.heading} · ${source.ref}`)
         lines.push(`    > ${source.excerpt}`)
@@ -307,7 +311,7 @@ function downloadWeeklyReport(report) {
     }
     lines.push('')
   }
-  lines.push('## 담당자 검토', '', '- 특이사항 및 다음 조치', '', '## 감사 이력 근거', '')
+  lines.push('## 담당자 검토', '', review?.note || '- 특이사항 및 다음 조치', '', '## 감사 이력 근거', '')
   for (const [key, label] of REPORT_GROUPS) {
     lines.push(`### ${label} (${report.counts[key]}건)`, '')
     for (const event of report.evidence[key]) {
@@ -318,19 +322,22 @@ function downloadWeeklyReport(report) {
   const url = URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}))
   const link = document.createElement('a')
   link.href = url
-  link.download = `장비_운영_주간보고_${report.week_start}.md`
+  link.download = `장비_운영_주간보고_${report.week_start}${finalized ? '_확정본' : ''}.md`
   link.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 
-function WeeklyFollowUps({draft,onDetail}) {
+function WeeklyFollowUps({draft,onDetail,editable,edits,onEdit,busy}) {
   if (draft.provider === 'empty') return <p className="weekly-summary" role="status">근거로 삼을 검토 결과나 승인 대기 요청이 없습니다.</p>
   return <div className="weekly-follow-ups">
     <div className="weekly-draft-meta" role="status"><span className="plain-badge">{DRAFT_PROVIDERS[draft.provider]}</span>
-      <span>{draft.provider==='rules_fallback' ? 'Gemini 초안을 사용할 수 없어 규정에 따른 초안을 표시했습니다.' : '규정과 감사 이력을 대조한 뒤 공유하세요.'}</span></div>
+      <span>{draft.provider==='rules_fallback' ? 'Gemini 초안을 사용할 수 없어 규정에 따른 초안을 표시했습니다.' : '규정과 감사 이력을 대조해 확인할 수 있습니다.'}</span></div>
     {draft.actions.map(action=><article className="weekly-action" key={action.topic}>
       <h3>{action.label} {action.count}건</h3>
-      <p>{action.text}</p>
+      {editable ? <label className="weekly-edit">후속 조치 문장
+        <textarea aria-label={`${action.label} 후속 조치`} value={edits[action.topic] ?? action.text}
+          maxLength={800} disabled={busy} onChange={event=>onEdit(action.topic,event.target.value)}/>
+      </label> : <p className="weekly-action-text">{action.text}</p>}
       <SourceRows sources={action.sources}/>
       <details className="weekly-event-list">
         <summary>근거 요청 {action.events.length}건 보기</summary>
@@ -342,18 +349,18 @@ function WeeklyFollowUps({draft,onDetail}) {
   </div>
 }
 
-function WeeklyReport({week,onWeek,onDetail,lastDraft,onDraft}) {
+function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
   const [report,setReport] = useState(null)
   const [error,setError] = useState('')
   const [reload,setReload] = useState(0)
   const [group,setGroup] = useState('received')
-  const [drafting,setDrafting] = useState(false)
+  const [operation,setOperation] = useState('')
   const [draftError,setDraftError] = useState('')
 
   useEffect(()=>{
     let active = true
     setError('')
-    api('/reports/weekly' + (week ? `?week=${week}` : '')).then(data=>{
+    api('/reports/weekly/review' + (week ? `?week=${week}` : '')).then(data=>{
       if (active) setReport(data)
     }).catch(failure=>{
       if (active) setError(failure.message)
@@ -362,37 +369,48 @@ function WeeklyReport({week,onWeek,onDetail,lastDraft,onDraft}) {
   },[week,reload])
 
   const visible = report && report.week_start === (week || report.current_week_start) ? report : null
-  const draft = visible?.draft || (lastDraft?.week_start === visible?.week_start &&
-    JSON.stringify(lastDraft?.evidence) === JSON.stringify(visible?.evidence) ? lastDraft?.draft : null)
+  const draft = visible?.draft
+  const review = visible?.review
+  const finalized = Boolean(review?.finalized_at)
+  const editable = Boolean(review && !finalized)
+  const busy = Boolean(operation)
+  const input = editable && reviewEdit?.id === review.draft_id ? reviewEdit : {edits:{},note:review?.note || ''}
   const isCurrent = report?.week_start === report?.current_week_start
   function navigate(next) {
     setError('')
     setDraftError('')
     onWeek(next)
   }
-  async function generateDraft() {
-    setDrafting(true)
+  async function updateReport(action,path,payload) {
+    setOperation(action)
     setDraftError('')
     try {
-      const generated = await api(`/reports/weekly/draft?week=${visible.week_start}`,{})
-      setReport(generated)
-      onDraft(generated)
+      setReport(await api(path,payload))
+      onReviewEdit(null)
     } catch (failure) {
       setDraftError(failure.message)
     } finally {
-      setDrafting(false)
+      setOperation('')
     }
+  }
+  function editReview(changes) {
+    onReviewEdit({...input,...changes,id:review.draft_id})
+  }
+  function downloadReport() {
+    if (!editable) return downloadWeeklyReport(visible)
+    const actions = draft.actions.map(action=>({...action,text:input.edits[action.topic] ?? action.text}))
+    downloadWeeklyReport({...visible,draft:{...draft,actions},review:{...review,note:input.note}})
   }
 
   return <>
-    <div className="page-intro"><div><h1>주간보고</h1><p>한 주에 접수한 요청과 검토 결과를 확인하고 공유용 초안을 내려받습니다.</p></div></div>
+    <div className="page-intro"><div><h1>주간보고</h1><p>한 주의 업무 내역과 근거를 검토하고 보고서를 확정합니다.</p></div></div>
     <section className="panel table-panel">
       <PanelTitle icon={CalendarDays} title={visible ? `${visible.week_start} ~ ${visible.week_end}` : '보고 기간'}
         action={<div className="buttons weekly-controls">
-          <button className="secondary" aria-label="이전 주" disabled={!visible || drafting} onClick={()=>navigate(adjacentWeek(visible.week_start,-7))}><ChevronLeft size={15}/>이전 주</button>
-          <button className="secondary" aria-label="다음 주" disabled={!visible || isCurrent || drafting} onClick={()=>navigate(adjacentWeek(visible.week_start,7))}>다음 주<ChevronRight size={15}/></button>
+          <button className="secondary" aria-label="이전 주" disabled={!visible || busy} onClick={()=>navigate(adjacentWeek(visible.week_start,-7))}><ChevronLeft size={15}/>이전 주</button>
+          <button className="secondary" aria-label="다음 주" disabled={!visible || isCurrent || busy} onClick={()=>navigate(adjacentWeek(visible.week_start,7))}>다음 주<ChevronRight size={15}/></button>
         </div>}/>
-      <p className="table-note">한국시간 월요일부터 일요일까지 집계합니다. {visible && (isCurrent ? '이번 주 승인 대기는 현재 기준입니다.' : '승인 대기는 일요일이 끝나는 시점 기준입니다.')}</p>
+      <p className="table-note">한국시간 월요일부터 일요일까지 집계합니다. {visible && (review ? `초안 생성 ${reportTime.format(new Date(review.created_at))}` : isCurrent ? '이번 주 승인 대기는 현재 기준입니다.' : '승인 대기는 일요일이 끝나는 시점 기준입니다.')}</p>
       {error && <div className="weekly-feedback" role="alert">{error} <button className="secondary" onClick={()=>{setError('');setReload(value=>value+1)}}>다시 조회</button>{week && <button className="secondary" onClick={()=>navigate('')}>이번 주</button>}</div>}
       {!visible && !error && <p className="table-note" role="status">보고서를 불러오는 중입니다.</p>}
     </section>
@@ -401,14 +419,26 @@ function WeeklyReport({week,onWeek,onDetail,lastDraft,onDraft}) {
         <div className="metric-top">{label}<span className="metric-icon"><Icon size={17}/></span></div>
         <div className="metric-value">{visible.counts[key]}<span>건</span></div><p>{description}</p>
       </div>)}</div>
-      <section className="panel table-panel" aria-busy={drafting}>
-        <PanelTitle icon={FileText} title="보고 초안" action={<div className="buttons weekly-controls">
-          <button className="primary" onClick={generateDraft} disabled={drafting}><Sparkles size={15}/>{drafting?'작성 중…':'후속 조치 초안 만들기'}</button>
-          <button className="secondary" onClick={()=>downloadWeeklyReport({...visible,draft})} disabled={drafting}><Download size={15}/>Markdown 내려받기</button>
+      <section className="panel table-panel" aria-busy={busy}>
+        <PanelTitle icon={FileText} title={finalized ? '주간보고 확정본' : '보고 초안'} action={<div className="buttons weekly-controls">
+          {!finalized && <button className={editable?'secondary':'primary'} disabled={busy}
+            onClick={()=>updateReport('draft',`/reports/weekly/review?week=${visible.week_start}`,{})}><Sparkles size={15}/>
+            {operation==='draft' ? '작성 중…' : editable ? '초안 다시 만들기' : '후속 조치 초안 만들기'}</button>}
+          <button className="secondary" onClick={downloadReport} disabled={busy}><Download size={15}/>Markdown 내려받기</button>
         </div>}/>
         <p className="weekly-summary">{reportSummary(visible)}</p>
+        {finalized && <p className="weekly-summary" role="status">확정 {review.finalized_name} · {reportTime.format(new Date(review.finalized_at))}</p>}
         {draftError && <p className="weekly-feedback" role="alert">{draftError}</p>}
-        {draft && <WeeklyFollowUps draft={draft} onDetail={onDetail}/>}
+        {draft && <WeeklyFollowUps draft={draft} onDetail={onDetail} editable={editable} edits={input.edits}
+          onEdit={(topic,text)=>editReview({edits:{...input.edits,[topic]:text}})} busy={busy}/>}
+        {editable && <div className="weekly-review-form"><label className="weekly-edit">검토 메모
+          <textarea aria-label="주간보고 검토 메모" placeholder="공유할 특이사항을 적으세요" value={input.note}
+            maxLength={800} disabled={busy} onChange={event=>editReview({note:event.target.value})}/>
+        </label><button className="primary" disabled={busy||Object.values(input.edits).some(text=>!text.trim())}
+          onClick={()=>updateReport('finalize','/reports/weekly/finalize',{
+            week:visible.week_start,draft_id:review.draft_id,edits:input.edits,note:input.note,
+          })}><Check size={16}/>{operation==='finalize'?'확정 중…':'주간보고 확정'}</button></div>}
+        {finalized && review.note && <div className="weekly-review-form"><h3>검토 메모</h3><p className="weekly-action-text">{review.note}</p></div>}
       </section>
       <section className="panel table-panel">
         <PanelTitle icon={ShieldCheck} title="집계 근거" action={<select value={group} onChange={event=>setGroup(event.target.value)} aria-label="집계 항목">
@@ -447,7 +477,7 @@ function App() {
   const [snapshot,setSnapshot] = useState({requests:[],inventory:[],policies:[],events:[],choices:{items:{},sites:{}}})
   const [detail,setDetail] = useState(null)
   const [reportWeek,setReportWeek] = useState('')
-  const [lastDraft,setLastDraft] = useState(null)
+  const [reviewEdit,setReviewEdit] = useState(null)
   const [measurement,setMeasurement] = useState(null)
   const [busy,setBusy] = useState(false)
   const [flash,setFlash] = useState(null)
@@ -510,7 +540,7 @@ function App() {
     setFlash(null)
     setDetail(null)
     setReportWeek('')
-    setLastDraft(null)
+    setReviewEdit(null)
     try {
       const updated = await api('/demo/session',{persona:event.target.value})
       setActor(updated)
@@ -550,7 +580,7 @@ function App() {
         {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}
-        {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail} lastDraft={lastDraft} onDraft={setLastDraft}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
+        {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail} reviewEdit={reviewEdit} onReviewEdit={setReviewEdit}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
         {page==='evaluation' && <Evaluation measurement={measurement}/>}
       </>}
       </main>

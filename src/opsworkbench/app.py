@@ -9,14 +9,15 @@ import re
 from pathlib import Path
 import secrets
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from dotenv import dotenv_values
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
@@ -26,8 +27,8 @@ from .model import Model
 from .publication import DocumentInput, build_document
 from .retrieval import documents, retrieve
 from .store import Store, json_value
-from .weekly_draft import weekly_draft
-from .weekly_report import weekly_report
+from .weekly_draft import Topic, weekly_draft
+from .weekly_report import report_week, weekly_report
 from .workflow import Workflows
 
 ASSETS = Path(__file__).with_name("web")
@@ -58,6 +59,17 @@ class DecisionInput(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
     approve: bool = Field(strict=True)
     note: str = Field(default="",max_length=240)
+
+
+ReviewText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
+
+
+class WeeklyFinalization(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+    week: date
+    draft_id: UUID
+    edits: dict[Topic, ReviewText] = Field(default_factory=dict)
+    note: str = Field(default="", max_length=800)
 
 
 def create_app(root=None, dsn=None, enable_gemini=None):
@@ -196,9 +208,10 @@ def create_app(root=None, dsn=None, enable_gemini=None):
     def audit(actor: Actor = Depends(actor_from_cookie)):
         return app.state.store.audit(actor)
 
-    def report_reviewer(actor: Actor = Depends(actor_from_cookie)):
+    def report_reviewer(actor: Actor = Depends(actor_from_cookie)) -> Actor:
         if actor.role != "reviewer":
             raise DomainError("report_forbidden", "운영 승인자만 주간보고를 확인할 수 있습니다.", 403)
+        return actor
 
     @app.get("/api/reports/weekly", dependencies=[Depends(report_reviewer)])
     def report(week: date | None = None):
@@ -207,6 +220,32 @@ def create_app(root=None, dsn=None, enable_gemini=None):
     @app.post("/api/reports/weekly/draft", dependencies=[Depends(report_reviewer)])
     def report_draft(week: date | None = None):
         return weekly_draft(app.state.store, app.state.workflows.model, week)
+
+    @app.get("/api/reports/weekly/review", dependencies=[Depends(report_reviewer)])
+    def get_report_review(week: date | None = None):
+        start, current = report_week(week)
+        saved = app.state.store.weekly_review(start.isoformat())
+        if saved is not None:
+            return saved | {"current_week_start":current}
+        return weekly_report(app.state.store, start)
+
+    @app.post("/api/reports/weekly/review", dependencies=[Depends(report_reviewer)])
+    def prepare_report_review(week: date | None = None):
+        start, _ = report_week(week)
+        store = app.state.store
+        existing = store.weekly_review(start.isoformat())
+        if existing is not None and existing["review"]["finalized_at"] is not None:
+            raise DomainError("weekly_finalized", "이미 확정된 주간보고입니다.")
+        snapshot = weekly_draft(store, app.state.workflows.model, start)
+        return store.save_weekly_review(jsonable_encoder(snapshot))
+
+    @app.post("/api/reports/weekly/finalize")
+    def finalize_report_review(payload: WeeklyFinalization, actor: Actor = Depends(report_reviewer)):
+        start, current = report_week(payload.week)
+        finalized = app.state.store.finalize_weekly_review(
+            start.isoformat(),payload.draft_id.hex,payload.edits,payload.note,actor,
+        )
+        return finalized | {"current_week_start":current}
 
     @app.get("/api/evaluation")
     def evaluation(actor: Actor = Depends(actor_from_cookie)):

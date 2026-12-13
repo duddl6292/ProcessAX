@@ -68,6 +68,22 @@ def flow(url, executable=None, screenshots=None):
             desktop.screenshot(path=str(screenshots/"weekly-report.png"),full_page=True)
         desktop.get_by_role("table").get_by_role("button",name="#",exact=False).click()
         expect(desktop.locator(".detail-panel .status-reserved")).to_be_visible()
+        desktop.get_by_role("link",name="주간보고").click()
+        edited = "운영 담당자가 승인 이력을 확인했습니다."
+        desktop.get_by_label("예약 완료 후속 조치").fill(edited)
+        desktop.get_by_label("주간보고 검토 메모").fill("다음 팀 회의에 공유")
+        desktop.get_by_role("button",name="주간보고 확정").click()
+        expect(desktop.get_by_role("heading",name="주간보고 확정본",exact=True)).to_be_visible()
+        desktop.reload()
+        expect(desktop.get_by_text(edited,exact=True)).to_be_visible()
+        expect(desktop.get_by_text("다음 팀 회의에 공유",exact=True)).to_be_visible()
+        expect(desktop.get_by_text("확정 이도현",exact=False)).to_be_visible()
+        with desktop.expect_download() as final_report:
+            desktop.get_by_role("button",name="Markdown 내려받기").click()
+        final_text = final_report.value.path().read_text(encoding="utf-8")
+        assert all(fragment in final_text for fragment in ("확정본",edited,"AUDIT-v1/log","감사 이벤트"))
+        if screenshots:
+            desktop.screenshot(path=str(screenshots/"weekly-final.png"),full_page=True)
 
         desktop.get_by_role("link",name="재고 현황").click()
         row = desktop.get_by_role("row").filter(has_text="서울 본사").filter(has_text="MON-24")

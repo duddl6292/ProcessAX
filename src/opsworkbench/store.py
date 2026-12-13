@@ -37,6 +37,11 @@ SCHEMA = (
         current INTEGER NOT NULL CHECK(current IN (0,1)), document TEXT NOT NULL,
         UNIQUE(family,version)
     )""",
+    """CREATE TABLE IF NOT EXISTS weekly_reports (
+        week_start TEXT PRIMARY KEY, draft_id TEXT NOT NULL, snapshot TEXT NOT NULL,
+        created_at TEXT NOT NULL, finalized_at TEXT, finalized_by TEXT,
+        finalized_name TEXT, edits TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT ''
+    )""",
     "CREATE INDEX IF NOT EXISTS idx_requests_actor_time ON requests(actor,updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_request_time ON audit_events(request_id,created_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_events(event,created_at)",
@@ -311,3 +316,53 @@ class Store:
         with self.connection() as con:
             rows = self.execute(con,query,(*decisions,start_utc,end_utc,end_utc,*decisions,end_utc)).fetchall()
         return [dict(row) for row in rows]
+
+    @staticmethod
+    def weekly_review_view(row):
+        report = json.loads(row["snapshot"])
+        edits = json.loads(row["edits"])
+        for action in report["draft"]["actions"]:
+            action["text"] = edits.get(action["topic"], action["text"])
+        report["review"] = {name: row[name] for name in (
+            "draft_id", "created_at", "finalized_at", "finalized_by", "finalized_name", "note",
+        )}
+        return report
+
+    def weekly_review(self, week_start: str):
+        with self.connection() as con:
+            row = self.execute(con, "SELECT * FROM weekly_reports WHERE week_start=?", (week_start,)).fetchone()
+        return self.weekly_review_view(row) if row is not None else None
+
+    def save_weekly_review(self, report):
+        with self.connection(write=True) as con:
+            row = self.execute(con, """
+                INSERT INTO weekly_reports (week_start,draft_id,snapshot,created_at) VALUES (?,?,?,?)
+                ON CONFLICT (week_start) DO UPDATE SET draft_id=excluded.draft_id,
+                    snapshot=excluded.snapshot, created_at=excluded.created_at
+                WHERE weekly_reports.finalized_at IS NULL
+                RETURNING *
+            """, (report["week_start"],uuid4().hex,json_value(report),now())).fetchone()
+            if row is None:
+                raise DomainError("weekly_finalized", "이미 확정된 주간보고입니다.")
+            return self.weekly_review_view(row)
+
+    def finalize_weekly_review(self, week_start: str, draft_id: str, edits, note: str, actor: Actor):
+        with self.connection(write=True) as con:
+            query = "SELECT * FROM weekly_reports WHERE week_start=?"
+            if self.dsn:
+                query += " FOR UPDATE"
+            row = self.execute(con, query, (week_start,)).fetchone()
+            if row is None or row["draft_id"] != draft_id:
+                raise DomainError("weekly_draft_changed", "초안이 변경되었습니다. 다시 조회해 주세요.")
+            if row["finalized_at"] is not None:
+                if row["edits"] == json_value(edits) and row["note"] == note:
+                    return self.weekly_review_view(row)
+                raise DomainError("weekly_finalized", "이미 확정된 주간보고입니다.")
+            actions = json.loads(row["snapshot"])["draft"]["actions"]
+            if set(edits) - {action["topic"] for action in actions}:
+                raise DomainError("invalid_weekly_edits", "이 초안에 있는 후속 조치만 편집할 수 있습니다.", 422)
+            updated = self.execute(con, """
+                UPDATE weekly_reports SET finalized_at=?,finalized_by=?,finalized_name=?,edits=?,note=?
+                WHERE week_start=? RETURNING *
+            """, (now(),actor.id,actor.name,json_value(edits),note,week_start)).fetchone()
+            return self.weekly_review_view(updated)
