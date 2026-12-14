@@ -1,0 +1,41 @@
+.weekly-print {display:none}
+
+@media print {
+  @page weekly-report {
+    size:A4;
+    margin:15mm 17mm;
+    @bottom-right {content:counter(page);color:#52615d;font-size:9pt}
+  }
+
+  body:has(> .weekly-print) {background:#fff;min-width:0}
+  body:has(> .weekly-print) > :not(.weekly-print) {display:none!important}
+  .weekly-print {
+    display:block;
+    page:weekly-report;
+    color:#172823;
+    font:10pt/1.55 "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
+    overflow-wrap:anywhere;
+  }
+  .weekly-print header {padding-bottom:12pt;border-bottom:2pt solid #16675b}
+  .weekly-print h1 {font-size:22pt;line-height:1.25}
+  .weekly-print .print-period {margin-top:5pt;color:#42564f}
+  .weekly-print .print-meta {margin:9pt 0 0;font-size:9pt}
+  .weekly-print .print-meta div {display:flex;gap:8pt}
+  .weekly-print .print-meta dt {width:84pt;font-weight:700}
+  .weekly-print dd {margin:0}
+  .weekly-print section {margin-top:15pt}
+  .weekly-print h2 {margin-bottom:5pt;font-size:13pt;break-after:avoid}
+  .weekly-print h2 small {font-size:9pt;font-weight:400;color:#42564f}
+  .weekly-print h3 {font-size:10pt;break-after:avoid}
+  .weekly-print .print-metrics {margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:7pt;break-inside:avoid}
+  .weekly-print .print-metrics div {padding:5pt 9pt;border:1pt solid #c5d5cf}
+  .weekly-print .print-metrics dd {font-size:15pt;font-weight:700}
+  .weekly-print .print-outcomes {margin-top:5pt;color:#42564f;font-size:9pt}
+  .weekly-print .print-action + .print-action,
+  .weekly-print .print-evidence + .print-evidence {margin-top:8pt}
+  .weekly-print .print-text {white-space:pre-wrap}
+  .weekly-print blockquote {margin:5pt 0;padding-left:8pt;border-left:2pt solid #c5d5cf}
+  .weekly-print .print-reference {font-size:9pt;font-weight:700;break-after:avoid}
+  .weekly-print .print-events {margin:3pt 0 0;padding-left:14pt;color:#354943;font-size:9pt}
+  .weekly-print .print-events li {margin-bottom:3pt;break-inside:avoid}
+}

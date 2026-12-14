@@ -6,6 +6,7 @@ import {
   LayoutDashboard, Menu, Plus, Search, ShieldCheck, Sparkles, SquareStack, Workflow, X,
 } from 'lucide-react'
 import './styles.css'
+import {WeeklyReportPrint} from './weekly-report-print'
 
 const LABELS = {
   draft: '초안', pending: '승인 대기', reserved: '예약 완료',
@@ -290,6 +291,10 @@ function reportEvent(event) {
   return `${LABELS[event.event]} · ${reportTime.format(new Date(event.created_at))} · 감사 이벤트 ${event.id}`
 }
 
+function weeklyReportFilename(report) {
+  return `장비_운영_주간보고_${report.week_start}${report.review?.finalized_at ? '_확정본' : ''}`
+}
+
 function downloadWeeklyReport(report) {
   const review = report.review
   const finalized = Boolean(review?.finalized_at)
@@ -322,7 +327,7 @@ function downloadWeeklyReport(report) {
   const url = URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}))
   const link = document.createElement('a')
   link.href = url
-  link.download = `장비_운영_주간보고_${report.week_start}${finalized ? '_확정본' : ''}.md`
+  link.download = `${weeklyReportFilename(report)}.md`
   link.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
@@ -401,6 +406,12 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
     const actions = draft.actions.map(action=>({...action,text:input.edits[action.topic] ?? action.text}))
     downloadWeeklyReport({...visible,draft:{...draft,actions},review:{...review,note:input.note}})
   }
+  function printReport() {
+    const title = document.title
+    document.title = weeklyReportFilename(visible)
+    window.addEventListener('afterprint',()=>{document.title=title},{once:true})
+    window.print()
+  }
 
   return <>
     <div className="page-intro"><div><h1>주간보고</h1><p>한 주의 업무 내역과 근거를 검토하고 보고서를 확정합니다.</p></div></div>
@@ -424,6 +435,7 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
           {!finalized && <button className={editable?'secondary':'primary'} disabled={busy}
             onClick={()=>updateReport('draft',`/reports/weekly/review?week=${visible.week_start}`,{})}><Sparkles size={15}/>
             {operation==='draft' ? '작성 중…' : editable ? '초안 다시 만들기' : '후속 조치 초안 만들기'}</button>}
+          {finalized && <button className="primary" onClick={printReport}><FileText size={15}/>PDF로 저장</button>}
           <button className="secondary" onClick={downloadReport} disabled={busy}><Download size={15}/>Markdown 내려받기</button>
         </div>}/>
         <p className="weekly-summary">{reportSummary(visible)}</p>
@@ -448,6 +460,9 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
           <tbody>{visible.evidence[group].map(event=><tr key={event.id}><td>{reportTime.format(new Date(event.created_at))}</td><td><button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button></td><td><Status value={event.event}/></td></tr>)}</tbody></table></div>
           : <Empty icon={ShieldCheck} title="해당 항목의 이력이 없습니다"/>}
       </section>
+      {finalized && <WeeklyReportPrint report={visible} groups={REPORT_GROUPS}
+        outcomes={REPORT_OUTCOMES.map(key=>[key,LABELS[key]])} provider={DRAFT_PROVIDERS[draft?.provider]}
+        formatTime={value=>reportTime.format(new Date(value))} formatEvent={reportEvent}/>}
     </>}
   </>
 }

@@ -48,6 +48,7 @@ def flow(url, executable=None, screenshots=None):
 
         desktop.get_by_role("link",name="주간보고").click()
         expect(desktop.get_by_text("장비 요청 1건을 접수했고, 1건을 검토 처리했습니다.",exact=False)).to_be_visible()
+        expect(desktop.get_by_role("button",name="PDF로 저장")).to_have_count(0)
         desktop.get_by_role("button",name="후속 조치 초안 만들기").click()
         expect(desktop.get_by_text("규칙 기반",exact=True)).to_be_visible()
         desktop.get_by_text("검토 이력 · 제2조",exact=False).click()
@@ -75,13 +76,27 @@ def flow(url, executable=None, screenshots=None):
         desktop.get_by_role("button",name="주간보고 확정").click()
         expect(desktop.get_by_role("heading",name="주간보고 확정본",exact=True)).to_be_visible()
         desktop.reload()
-        expect(desktop.get_by_text(edited,exact=True)).to_be_visible()
-        expect(desktop.get_by_text("다음 팀 회의에 공유",exact=True)).to_be_visible()
-        expect(desktop.get_by_text("확정 이도현",exact=False)).to_be_visible()
+        screen = desktop.locator("#root")
+        expect(screen.get_by_text(edited,exact=True)).to_be_visible()
+        expect(screen.get_by_text("다음 팀 회의에 공유",exact=True)).to_be_visible()
+        expect(screen.get_by_text("확정 이도현",exact=False)).to_be_visible()
         with desktop.expect_download() as final_report:
             desktop.get_by_role("button",name="Markdown 내려받기").click()
         final_text = final_report.value.path().read_text(encoding="utf-8")
         assert all(fragment in final_text for fragment in ("확정본",edited,"AUDIT-v1/log","감사 이벤트"))
+        desktop.evaluate("window.print = () => { window.printTitle = document.title }")
+        desktop.get_by_role("button",name="PDF로 저장").click()
+        assert desktop.evaluate("window.printTitle").endswith("_확정본")
+        desktop.emulate_media(media="print")
+        printed_report = desktop.get_by_role("article",name="인쇄용 주간보고 확정본")
+        for fragment in (edited,"다음 팀 회의에 공유","확정","AUDIT-v1/log","감사 이력 근거"):
+            expect(printed_report.get_by_text(fragment,exact=False).first).to_be_visible()
+        expect(desktop.get_by_role("navigation",name="메인 메뉴")).to_be_hidden()
+        pdf_path = str(screenshots/"weekly-final.pdf") if screenshots else None
+        assert desktop.pdf(path=pdf_path,prefer_css_page_size=True).startswith(b"%PDF-")
+        desktop.evaluate("window.dispatchEvent(new Event('afterprint'))")
+        desktop.emulate_media(media="screen")
+        expect(printed_report).to_be_hidden()
         if screenshots:
             desktop.screenshot(path=str(screenshots/"weekly-final.png"),full_page=True)
 
