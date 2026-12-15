@@ -387,6 +387,40 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
     assert ("품목별 견적과 비용 코드를 확인하세요." == action["text"]) == (variant == "valid")
 
 
+def test_weekly_demo_preserves_three_auditable_cases_after_provider_timeout(tmp_path, monkeypatch):
+    def time_out(*args, **kwargs):
+        raise TimeoutError
+
+    app = create_app(root=tmp_path, enable_gemini=False, weekly_demo=True)
+    with TestClient(app) as client:
+        demo_root = app.state.store.root
+        assert demo_root != tmp_path and app.state.store.engine == "SQLite"
+        session(client, "reviewer")
+        rows = client.get("/api/requests").json()
+        assert {row["status"] for row in rows} == {"reserved", "purchase_review", "pending"}
+        assert app.state.store.stock("seoul", "MON-24")["available"] == 7
+        assert app.state.store.stock("daejeon", "LAP-14")["available"] == 0
+
+        base = client.get("/api/reports/weekly").json()
+        assert base["counts"] == {"received": 3, "processed": 2, "pending": 1}
+        model = app.state.workflows.model
+        monkeypatch.setattr(model, "client", object())
+        monkeypatch.setattr(model, "invoke", time_out)
+        review = client.post("/api/reports/weekly/review").raise_for_status().json()
+        assert review["counts"] == base["counts"] and review["evidence"] == base["evidence"]
+        assert review["draft"]["provider"] == "rules_fallback"
+        actions = {action["topic"]: action for action in review["draft"]["actions"]}
+        assert set(actions) == {"reserved", "purchase_review", "pending"}
+        for row in rows:
+            action = actions[row["status"]]
+            assert action["count"] == 1 and action["sources"]
+            event = action["events"][0]
+            assert event["request_id"] == row["id"]
+            audit = client.get(f'/api/requests/{row["id"]}').json()["audit"]
+            assert event["id"] in {entry["id"] for entry in audit}
+    assert not demo_root.exists() and not (tmp_path / "operations.sqlite3").exists()
+
+
 def test_empty_weekly_draft_skips_provider(client):
     session(client,"reviewer")
 

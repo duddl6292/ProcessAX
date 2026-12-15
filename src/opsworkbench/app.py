@@ -1,5 +1,5 @@
 """Demo-only web API. All inventory and policy records are fictional."""
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, ExitStack
 from dataclasses import asdict
 from datetime import date
 import hashlib
@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import secrets
+from tempfile import TemporaryDirectory
 import time
 from typing import Annotated, Literal
 from uuid import UUID
@@ -27,6 +28,7 @@ from .model import Model
 from .publication import DocumentInput, build_document
 from .retrieval import documents, retrieve
 from .store import Store, json_value
+from .weekly_demo import seed_weekly_demo
 from .weekly_draft import Topic, weekly_draft
 from .weekly_report import report_week, weekly_report
 from .workflow import Workflows
@@ -72,7 +74,7 @@ class WeeklyFinalization(BaseModel):
     note: str = Field(default="", max_length=800)
 
 
-def create_app(root=None, dsn=None, enable_gemini=None):
+def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
     local = dotenv_values(Path.cwd() / ".env", encoding="utf-8-sig", interpolate=False)
     settings = {**local, **os.environ}
     root = Path(root or settings.get("OPS_DATA_DIR") or ".workbench")
@@ -86,15 +88,19 @@ def create_app(root=None, dsn=None, enable_gemini=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        store = Store(root,dsn)
-        workflows = Workflows(store,Model(key,model_name))
-        app.state.store = store
-        app.state.workflows = workflows
-        app.state.evaluation = evaluate(store)
-        try:
+        with ExitStack() as resources:
+            if weekly_demo:
+                directory = resources.enter_context(TemporaryDirectory(prefix="processax-weekly-"))
+                store = Store(Path(directory))
+                seed_weekly_demo(store)
+            else:
+                store = Store(root,dsn)
+            workflows = Workflows(store,Model(key,model_name))
+            resources.callback(workflows.close)
+            app.state.store = store
+            app.state.workflows = workflows
+            app.state.evaluation = evaluate(store)
             yield
-        finally:
-            workflows.close()
 
     app = FastAPI(title="내부 운영 요청 워크벤치",version=__version__,lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=list(TRUSTED))

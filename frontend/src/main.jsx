@@ -282,9 +282,13 @@ function adjacentWeek(week, days) {
   return start.toISOString().slice(0,10)
 }
 
+function reportOpening(report) {
+  return `장비 요청 ${report.counts.received}건을 접수했고, ${report.counts.processed}건을 검토 처리했습니다.`
+}
+
 function reportSummary(report) {
   const outcomes = REPORT_OUTCOMES.map(key=>`${LABELS[key]} ${report.outcomes[key]}건`).join(' · ')
-  return `장비 요청 ${report.counts.received}건을 접수했고, ${report.counts.processed}건을 검토 처리했습니다. 처리 내역은 ${outcomes}이며, 승인 대기는 ${report.counts.pending}건입니다.`
+  return `${reportOpening(report)} 처리 내역은 ${outcomes}이며, 승인 대기는 ${report.counts.pending}건입니다.`
 }
 
 function reportEvent(event) {
@@ -438,7 +442,10 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
           {finalized && <button className="primary" onClick={printReport}><FileText size={15}/>PDF로 저장</button>}
           <button className="secondary" onClick={downloadReport} disabled={busy}><Download size={15}/>Markdown 내려받기</button>
         </div>}/>
-        <p className="weekly-summary">{reportSummary(visible)}</p>
+        <p className="weekly-summary">{reportOpening(visible)}</p>
+        <dl className="weekly-outcomes" aria-label="검토 처리 내역">
+          {REPORT_OUTCOMES.map(key=><div key={key}><dt>{LABELS[key]}</dt><dd>{visible.outcomes[key]}건</dd></div>)}
+        </dl>
         {finalized && <p className="weekly-summary" role="status">확정 {review.finalized_name} · {reportTime.format(new Date(review.finalized_at))}</p>}
         {draftError && <p className="weekly-feedback" role="alert">{draftError}</p>}
         {draft && <WeeklyFollowUps draft={draft} onDetail={onDetail} editable={editable} edits={input.edits}
