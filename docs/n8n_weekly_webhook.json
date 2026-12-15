@@ -1,0 +1,41 @@
+{
+  "name": "ProcessAX Weekly Report",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "processax-weekly-report",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "826c36e5-1578-4b55-8e28-043a7f7a66f3",
+      "name": "Receive Finalized Report",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "webhookId": "03a912bd-847c-4f1e-84dd-247abcd33ffa"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {"id": "f027cd9d-ced1-4a75-b359-396f55f27052", "name": "event_id", "value": "={{ $json.body.event_id }}", "type": "string"},
+            {"id": "ceecc064-45ab-4129-98cd-70c46d101e2f", "name": "week_start", "value": "={{ $json.body.week_start }}", "type": "string"},
+            {"id": "e7917f6b-2ab8-430a-bc09-782a6b50926a", "name": "summary", "value": "={{ '접수 ' + $json.body.counts.received + '건 · 검토 처리 ' + $json.body.counts.processed + '건 · 승인 대기 ' + $json.body.counts.pending + '건' }}", "type": "string"}
+          ]
+        },
+        "options": {}
+      },
+      "id": "da2cb131-4f80-4b21-8d1e-4d38ccfebdc3",
+      "name": "Summarize Weekly Counts",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [260, 0]
+    }
+  ],
+  "connections": {
+    "Receive Finalized Report": {"main": [[{"node": "Summarize Weekly Counts", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"},
+  "active": false
+}

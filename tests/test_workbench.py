@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+from threading import Thread
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -209,7 +211,7 @@ def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
 
             def attempt_finalize(store,note):
                 try:
-                    return store.finalize_weekly_review("2026-01-05",draft_id,{},note,REVIEWER)
+                    return store.finalize_weekly_review("2026-01-05",draft_id,{},note,REVIEWER,notify=True)
                 except DomainError as exc:
                     assert exc.code == "weekly_finalized"
                     return None
@@ -220,6 +222,9 @@ def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
                 [winner] = [result for future in attempts if (result := future.result(timeout=15)) is not None]
                 assert winner["review"]["finalized_by"] == REVIEWER.id
                 assert first.weekly_review("2026-01-05") == winner
+                claims = [pool.submit(store.claim_weekly_notification,"2026-01-05") for store in (first,second)]
+                assert sum(future.result(timeout=15) is not None for future in claims) == 1
+                assert second.weekly_notification("2026-01-05")["attempts"] == 1
         finally:
             w1.close()
             w2.close()
@@ -479,6 +484,63 @@ def test_weekly_review_finalizes_the_saved_snapshot_and_reopens(tmp_path,monkeyp
         assert restarted.get("/api/reports/weekly",params=params).json()["counts"]["received"] == 2
         assert restarted.get(review,params=params).json() == frozen
         assert frozen["counts"]["received"] == 1
+
+
+def test_weekly_notification_uses_frozen_counts_and_retries_without_resending_success(tmp_path, monkeypatch):
+    received = []
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            envelope = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((envelope, self.headers["Idempotency-Key"], self.headers["Authorization"]))
+            self.send_response(503 if len(received) == 1 else 200)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1",0), Receiver) as receiver:
+        thread = Thread(target=receiver.serve_forever, daemon=True)
+        thread.start()
+        monkeypatch.setenv("OPS_WEEKLY_WEBHOOK_URL",f"http://127.0.0.1:{receiver.server_port}/report")
+        monkeypatch.setenv("OPS_WEEKLY_WEBHOOK_TOKEN","test-secret")
+        try:
+            with TestClient(create_app(tmp_path,enable_gemini=False,weekly_demo=True)) as browser:
+                week = browser.app.state.store.root
+                session(browser,"reviewer")
+                draft = browser.post("/api/reports/weekly/review").raise_for_status().json()
+                start = draft["week_start"]
+                params = {"week":start}
+                notify = "/api/reports/weekly/notification"
+                assert browser.post(notify,params=params).status_code == 409 and received == []
+                payload = {"week":start,"draft_id":draft["review"]["draft_id"],"note":"PRIVATE-REVIEW"}
+                finalized = browser.post("/api/reports/weekly/finalize",json=payload).raise_for_status().json()
+                assert finalized["review"]["finalized_at"] and finalized["notification"]["status"] == "failed"
+                assert finalized["notification"]["http_status"] == 503
+                assert browser.post("/api/reports/weekly/finalize",json=payload).json() == finalized
+                assert len(received) == 1
+
+                session(browser)
+                assert browser.post(notify,params=params).status_code == 403
+                request = browser.post("/api/requests",json={"key":str(uuid4()),"question":DEFAULT_QUERY}).json()
+                browser.post(f'/api/requests/{request["id"]}/submit').raise_for_status()
+                session(browser,"reviewer")
+                result = browser.post(notify,params=params).raise_for_status().json()
+                assert result["notification"]["status"] == "sent" and result["notification"]["attempts"] == 2
+                assert browser.post(notify,params=params).json() == result
+                assert browser.get("/api/reports/weekly/review",params=params).json() == result
+                assert browser.get("/api/reports/weekly",params=params).json()["counts"]["received"] == 4
+                assert len(received) == 2 and received[0] == received[1]
+                event, key, auth = received[0]
+                assert event == {
+                    "event":"weekly_report.finalized", "event_id":key, "report_id":payload["draft_id"],
+                    "week_start":start, "week_end":draft["week_end"], "counts":{"received":3,"processed":2,"pending":1},
+                }
+                assert key == f'weekly_report.finalized:{payload["draft_id"]}' and auth == "Bearer test-secret"
+            assert not week.exists()
+        finally:
+            receiver.shutdown()
+            thread.join(timeout=5)
 
 
 def test_unsubmitted_draft_is_private(client):

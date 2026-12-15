@@ -31,6 +31,7 @@ from .store import Store, json_value
 from .weekly_demo import seed_weekly_demo
 from .weekly_draft import Topic, weekly_draft
 from .weekly_report import report_week, weekly_report
+from .weekly_webhook import send_weekly_webhook
 from .workflow import Workflows
 
 ASSETS = Path(__file__).with_name("web")
@@ -84,6 +85,8 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
     if use_gemini and not key:
         raise RuntimeError("OPS_ENABLE_GEMINI=1 requires GOOGLE_API_KEY.")
     model_name = settings.get("OPS_GEMINI_MODEL") or "gemini-3.6-flash"
+    webhook_url = (settings.get("OPS_WEEKLY_WEBHOOK_URL") or "").strip()
+    webhook_token = (settings.get("OPS_WEEKLY_WEBHOOK_TOKEN") or "").strip()
     secret = (settings.get("OPS_DEMO_SESSION_SECRET") or secrets.token_urlsafe(32)).encode()
 
     @asynccontextmanager
@@ -227,12 +230,28 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
     def report_draft(week: date | None = None):
         return weekly_draft(app.state.store, app.state.workflows.model, week)
 
+    def review_response(saved, current):
+        result = saved | {"current_week_start":current}
+        if saved["review"]["finalized_at"]:
+            notification = app.state.store.weekly_notification(saved["week_start"])
+            result["notification"] = notification | {"configured":bool(webhook_url)}
+        return result
+
+    def deliver_report(saved, *, retry=False):
+        if webhook_url:
+            store = app.state.store
+            week = saved["week_start"]
+            claim = store.claim_weekly_notification(week, retry=retry)
+            if claim is not None:
+                failure, status = send_weekly_webhook(webhook_url, webhook_token, saved)
+                store.finish_weekly_notification(week, claim, failure, status)
+
     @app.get("/api/reports/weekly/review", dependencies=[Depends(report_reviewer)])
     def get_report_review(week: date | None = None):
         start, current = report_week(week)
         saved = app.state.store.weekly_review(start.isoformat())
         if saved is not None:
-            return saved | {"current_week_start":current}
+            return review_response(saved, current)
         return weekly_report(app.state.store, start)
 
     @app.post("/api/reports/weekly/review", dependencies=[Depends(report_reviewer)])
@@ -249,9 +268,21 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
     def finalize_report_review(payload: WeeklyFinalization, actor: Actor = Depends(report_reviewer)):
         start, current = report_week(payload.week)
         finalized = app.state.store.finalize_weekly_review(
-            start.isoformat(),payload.draft_id.hex,payload.edits,payload.note,actor,
+            start.isoformat(),payload.draft_id.hex,payload.edits,payload.note,actor,notify=bool(webhook_url),
         )
-        return finalized | {"current_week_start":current}
+        deliver_report(finalized)
+        return review_response(finalized, current)
+
+    @app.post("/api/reports/weekly/notification", dependencies=[Depends(report_reviewer)])
+    def send_report_notification(week: date):
+        start, current = report_week(week)
+        saved = app.state.store.weekly_review(start.isoformat())
+        if saved is None or not saved["review"]["finalized_at"]:
+            raise DomainError("weekly_report_required", "확정한 주간보고만 보낼 수 있습니다.")
+        if not webhook_url:
+            raise DomainError("weekly_webhook_unconfigured", "확정 알림의 수신 주소를 먼저 설정해 주세요.")
+        deliver_report(saved, retry=True)
+        return review_response(saved, current)
 
     @app.get("/api/evaluation")
     def evaluation(actor: Actor = Depends(actor_from_cookie)):

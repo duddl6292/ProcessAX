@@ -1,6 +1,6 @@
 """Transactional repository for requests, inventory and audit events."""
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -41,6 +41,12 @@ SCHEMA = (
         week_start TEXT PRIMARY KEY, draft_id TEXT NOT NULL, snapshot TEXT NOT NULL,
         created_at TEXT NOT NULL, finalized_at TEXT, finalized_by TEXT,
         finalized_name TEXT, edits TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT ''
+    )""",
+    """CREATE TABLE IF NOT EXISTS weekly_notifications (
+        week_start TEXT PRIMARY KEY REFERENCES weekly_reports(week_start),
+        status TEXT NOT NULL CHECK(status IN ('queued','sending','sent','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, claim TEXT,
+        failure TEXT, http_status INTEGER
     )""",
     "CREATE INDEX IF NOT EXISTS idx_requests_actor_time ON requests(actor,updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_request_time ON audit_events(request_id,created_at)",
@@ -346,7 +352,8 @@ class Store:
                 raise DomainError("weekly_finalized", "이미 확정된 주간보고입니다.")
             return self.weekly_review_view(row)
 
-    def finalize_weekly_review(self, week_start: str, draft_id: str, edits, note: str, actor: Actor):
+    def finalize_weekly_review(self, week_start: str, draft_id: str, edits, note: str, actor: Actor,
+                               *, notify=False):
         with self.connection(write=True) as con:
             query = "SELECT * FROM weekly_reports WHERE week_start=?"
             if self.dsn:
@@ -365,4 +372,41 @@ class Store:
                 UPDATE weekly_reports SET finalized_at=?,finalized_by=?,finalized_name=?,edits=?,note=?
                 WHERE week_start=? RETURNING *
             """, (now(),actor.id,actor.name,json_value(edits),note,week_start)).fetchone()
+            if notify:
+                self.queue_weekly_notification(con, week_start, now())
             return self.weekly_review_view(updated)
+
+    def queue_weekly_notification(self, con, week_start, timestamp):
+        self.execute(con, """
+            INSERT INTO weekly_notifications (week_start,status,updated_at) VALUES (?,'queued',?)
+            ON CONFLICT (week_start) DO NOTHING
+        """, (week_start,timestamp))
+
+    def weekly_notification(self, week_start):
+        with self.connection() as con:
+            row = self.execute(con, """
+                SELECT status,attempts,updated_at,failure,http_status FROM weekly_notifications WHERE week_start=?
+            """, (week_start,)).fetchone()
+            return dict(row) if row is not None else {"status":"ready","attempts":0}
+
+    def claim_weekly_notification(self, week_start, *, retry=False):
+        claim, timestamp = uuid4().hex, now()
+        expired = (datetime.fromisoformat(timestamp)-timedelta(seconds=30)).isoformat(timespec="microseconds")
+        with self.connection(write=True) as con:
+            if retry:
+                self.queue_weekly_notification(con, week_start, timestamp)
+            row = self.execute(con, """
+                UPDATE weekly_notifications SET status='sending', attempts=attempts+1, updated_at=?,
+                    claim=?, failure=NULL, http_status=NULL
+                WHERE week_start=? AND (status='queued' OR (? AND
+                    (status='failed' OR (status='sending' AND updated_at<?))))
+                RETURNING claim
+            """, (timestamp,claim,week_start,retry,expired)).fetchone()
+            return row["claim"] if row is not None else None
+
+    def finish_weekly_notification(self, week_start, claim, failure, http_status):
+        with self.connection(write=True) as con:
+            self.execute(con, """
+                UPDATE weekly_notifications SET status=?, updated_at=?, claim=NULL, failure=?, http_status=?
+                WHERE week_start=? AND claim=?
+            """, ("failed" if failure else "sent",now(),failure,http_status,week_start,claim))

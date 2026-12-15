@@ -272,6 +272,8 @@ const REPORT_GROUPS = [
 ]
 const REPORT_OUTCOMES = ['reserved', 'purchase_review', 'rejected', 'stock_conflict']
 const DRAFT_PROVIDERS = {gemini:'Gemini', rules:'규칙 기반', rules_fallback:'규칙 기반 대체'}
+const NOTIFICATION_LABELS = {ready:'미전송', queued:'전송 대기', sending:'전송 중', sent:'전달 완료', failed:'전달 실패'}
+const NOTIFICATION_FAILURES = {timeout:'수신 응답 시간 초과', connection_error:'수신 서버에 연결할 수 없음', invalid_url:'수신 주소 확인 필요'}
 const reportTime = new Intl.DateTimeFormat('ko-KR', {
   year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Seoul',
 })
@@ -355,6 +357,21 @@ function WeeklyFollowUps({draft,onDetail,editable,edits,onEdit,busy}) {
         </li>)}</ul>
       </details>
     </article>)}
+  </div>
+}
+
+function WeeklyNotification({delivery,onSend,busy}) {
+  const failure = delivery.http_status ? `HTTP ${delivery.http_status}` : NOTIFICATION_FAILURES[delivery.failure]
+  return <div className="weekly-notification">
+    <div>
+      <h3>n8n 확정 알림</h3>
+      <p role="status">{delivery.configured || delivery.attempts ? NOTIFICATION_LABELS[delivery.status] : '수신 주소 설정 필요'}
+        {delivery.status==='failed' && failure && ` · ${failure}`}
+        {delivery.status==='sent' && ` · ${reportTime.format(new Date(delivery.updated_at))}`}</p>
+    </div>
+    {delivery.configured && delivery.status!=='sent' && <button className="secondary" disabled={busy} onClick={onSend}>
+      {delivery.attempts ? '알림 다시 보내기' : '알림 보내기'}
+    </button>}
   </div>
 }
 
@@ -447,6 +464,8 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
           {REPORT_OUTCOMES.map(key=><div key={key}><dt>{LABELS[key]}</dt><dd>{visible.outcomes[key]}건</dd></div>)}
         </dl>
         {finalized && <p className="weekly-summary" role="status">확정 {review.finalized_name} · {reportTime.format(new Date(review.finalized_at))}</p>}
+        {finalized && visible.notification && <WeeklyNotification delivery={visible.notification} busy={busy}
+          onSend={()=>updateReport('notify',`/reports/weekly/notification?week=${visible.week_start}`,{})}/>}
         {draftError && <p className="weekly-feedback" role="alert">{draftError}</p>}
         {draft && <WeeklyFollowUps draft={draft} onDetail={onDetail} editable={editable} edits={input.edits}
           onEdit={(topic,text)=>editReview({edits:{...input.edits,[topic]:text}})} busy={busy}/>}
