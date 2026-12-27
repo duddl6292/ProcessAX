@@ -7,23 +7,27 @@ import {
 } from 'lucide-react'
 import './styles.css'
 import {WeeklyReportPrint} from './weekly-report-print'
+import {RequestReviewPrint} from './request-review-print'
+import {ReceiptIntake} from './receipt-intake'
 
 const LABELS = {
   draft: '초안', pending: '승인 대기', reserved: '예약 완료',
   purchase_review: '구매 검토 접수', rejected: '반려', stock_conflict: '재고 변경',
   allocate: '지급 요청', purchase: '구매 검토', clarify: '입력 확인',
   policy_only: '규정 안내', no_evidence: '근거 없음', limit: '한도 초과',
-  draft_created: '초안 생성', submitted: '요청 제출',
+  draft_created: '초안 생성', submitted: '요청 제출', stock_received: '입고 반영',
 }
 const NAV = [
   ['overview', '워크벤치', LayoutDashboard],
   ['requests', '요청 및 승인', ClipboardList],
+  ['receipts', '입고 검수', SquareStack],
   ['inventory', '재고 현황', Boxes],
   ['knowledge', '규정 문서', BookOpen],
   ['audit', '감사 이력', ShieldCheck],
   ['weekly', '주간보고', CalendarDays],
   ['evaluation', '검색 평가', FlaskConical],
 ]
+const REVIEWER_PAGES = ['receipts','weekly']
 const EXAMPLES = [
   ['신규 입사자', '서울 본사 입사자 두 명에게 모니터 한 대씩 지급해줘'],
   ['재고 부족', '대전 운영센터 노트북 1대 지급할 수 있어?'],
@@ -62,6 +66,22 @@ function Empty({icon: Icon=FileText, title, children}) {
 
 function PanelTitle({icon: Icon, title, action}) {
   return <div className="panel-heading"><h2>{Icon && <Icon size={17}/>} {title}</h2>{action}</div>
+}
+
+function printWithFilename(filename) {
+  const title = document.title
+  document.title = filename
+  window.addEventListener('afterprint',()=>{document.title=title},{once:true})
+  window.print()
+}
+
+function downloadText(content, type, filename) {
+  const url = URL.createObjectURL(new Blob([content],{type}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 
 function Overview({actor, choices, requests, inventory, policies, onAnalyze, onSubmit, onDetail, busy, open, flash}) {
@@ -236,10 +256,16 @@ function Requests({actor,choices,rows,detail,onDetail,review,busy,open}) {
   const [filter,setFilter] = useState('all')
   const [note,setNote] = useState('')
   const detailPanel = useRef(null)
+  const reviewed = Boolean(detail?.reviewed_by)
   useEffect(()=>{
     setNote('')
     detailPanel.current?.scrollIntoView({block:'start'})
   },[detail?.id])
+  function downloadReceiptTemplate() {
+    const {site,sku,quantity} = detail.analysis.intent
+    const csv = ['receipt_id,request_id,site,sku,quantity', ['IN-'+detail.id,detail.id,site,sku,quantity].join(','),''].join('\r\n')
+    downloadText('\uFEFF'+csv,'text/csv;charset=utf-8','입고_'+shortId(detail.id)+'.csv')
+  }
   return <>
     <div className="page-intro"><div><h1>요청 및 승인</h1><p>검토 근거와 처리 내역을 확인하세요.</p></div><button className="secondary" onClick={()=>open('overview')}><Plus size={17}/> 워크벤치 열기</button></div>
     <section className="panel table-panel">
@@ -247,7 +273,12 @@ function Requests({actor,choices,rows,detail,onDetail,review,busy,open}) {
       <RequestTable rows={filter==='all' ? rows : rows.filter(row=>row.status===filter)} onDetail={onDetail}/>
     </section>
     {detail && <section className="panel detail-panel" ref={detailPanel}>
-      <PanelTitle icon={FileText} title={'요청 #' + shortId(detail.id)} action={<Status value={detail.status}/>}/>
+      <PanelTitle icon={FileText} title={'요청 #' + shortId(detail.id)} action={<div className="buttons detail-actions">
+        <Status value={detail.status}/>
+        {reviewed && <button className="secondary" onClick={()=>printWithFilename('장비_요청_검토서_'+shortId(detail.id))}>
+          <FileText size={15}/> 검토서 PDF로 저장
+        </button>}
+      </div>}/>
       <p className="detail-question">{detail.question}</p>
       <div className="detail-inner"><DecisionTimeline detail={detail} choices={choices}/><div>
         {detail.current_inventory && <div className="inventory-strip"><Boxes size={17}/><span>{detail.current_inventory.site_name} · 현재 가용 재고</span><strong>{detail.current_inventory.available}개</strong></div>}
@@ -255,11 +286,22 @@ function Requests({actor,choices,rows,detail,onDetail,review,busy,open}) {
           <label htmlFor="decision-note">검토 메모</label><textarea id="decision-note" value={note} maxLength={240} onChange={e=>setNote(e.target.value)} placeholder="선택 입력"/>
           <div className="buttons"><button className="primary" disabled={busy} onClick={()=>review(detail.id,true,note)}><Check size={16}/> 요청 승인</button><button className="secondary" disabled={busy} onClick={()=>review(detail.id,false,note)}><X size={16}/> 반려</button></div>
         </div>}
-        <h3>처리 이력</h3><ol className="steps">{(detail.audit||[]).map(event=><li key={event.id}><span>{LABELS[event.event] || event.event}</span><small>{displayDate(event.created_at)}</small></li>)}</ol>
+        {actor.role==='reviewer' && detail.status==='purchase_review' && <div className="receipt-template">
+          <button className="secondary" onClick={downloadReceiptTemplate}><Download size={15}/> 입고 CSV 양식</button>
+          <button className="text-btn" onClick={()=>open('receipts')}>입고 검수 열기 <ArrowRight size={15}/></button>
+        </div>}
+        <h3>처리 이력</h3><ol className="steps">{(detail.audit||[]).map(event=><li key={event.id}>
+          <span>{LABELS[event.event] || event.event}{event.metadata.received_qty && ' · '+event.metadata.received_qty+'개'}
+            {event.metadata.receipt_id && <small className="receipt-event-id">{event.metadata.receipt_id}</small>}
+          </span>
+          <small>{displayDate(event.created_at)}</small>
+        </li>)}</ol>
         <details className="decision-extra"><summary>기술 실행 단계</summary><ol className="steps">
           {detail.analysis.trace.map(step=><li key={step.step}><span>{TRACE_NAMES[step.step] || step.step}</span><small>{step.duration_ms.toFixed(2)} ms</small></li>)}
         </ol></details>
       </div></div>
+      {reviewed && <RequestReviewPrint detail={detail} choices={choices} labels={LABELS}
+        formatTime={time=>reportTime.format(new Date(time))}/>}
     </section>}
   </>
 }
@@ -326,8 +368,11 @@ function Knowledge({docs,actor,onPublish}) {
 function Audit({events,onDetail}) {
   return <><div className="page-intro"><div><h1>감사 이력</h1><p>누가, 언제, 어떤 상태로 요청을 처리했는지 확인합니다.</p></div></div>
     <section className="panel table-panel"><PanelTitle icon={ShieldCheck} title="최근 작업 기록"/>
-      {events.length ? <div className="table-scroll"><table><thead><tr><th>시각</th><th>요청</th><th>처리자</th><th>이벤트</th><th>예약 수량</th></tr></thead>
-      <tbody>{events.map(event=><tr key={event.id}><td>{displayDate(event.created_at)}</td><td><button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button></td><td>{event.actor==='reviewer-demo'?'이도현':'한서윤'}</td><td><Status value={event.event}/></td><td>{event.metadata.reserved_qty==null?'—':event.metadata.reserved_qty+'개'}</td></tr>)}</tbody></table></div>:<Empty icon={ShieldCheck} title="기록이 없습니다"/>}
+      {events.length ? <div className="table-scroll"><table><thead><tr><th>시각</th><th>요청</th><th>처리자</th><th>이벤트</th><th>수량</th></tr></thead>
+      <tbody>{events.map(event=>{
+        const quantity = event.metadata.received_qty ?? event.metadata.reserved_qty
+        return <tr key={event.id}><td>{displayDate(event.created_at)}</td><td><button className="link-title" onClick={()=>onDetail(event.request_id)}>#{shortId(event.request_id)}</button></td><td>{event.actor==='reviewer-demo'?'이도현':'한서윤'}</td><td><Status value={event.event}/></td><td>{quantity==null?'—':quantity+'개'}</td></tr>
+      })}</tbody></table></div>:<Empty icon={ShieldCheck} title="기록이 없습니다"/>}
     </section></>
 }
 
@@ -396,12 +441,7 @@ function downloadWeeklyReport(report) {
     }
     lines.push('')
   }
-  const url = URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${weeklyReportFilename(report)}.md`
-  link.click()
-  setTimeout(()=>URL.revokeObjectURL(url),1000)
+  downloadText(lines.join('\n'),'text/markdown;charset=utf-8',weeklyReportFilename(report)+'.md')
 }
 
 function WeeklyFollowUps({draft,onDetail,editable,edits,onEdit,busy}) {
@@ -493,13 +533,6 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
     const actions = draft.actions.map(action=>({...action,text:input.edits[action.topic] ?? action.text}))
     downloadWeeklyReport({...visible,draft:{...draft,actions},review:{...review,note:input.note}})
   }
-  function printReport() {
-    const title = document.title
-    document.title = weeklyReportFilename(visible)
-    window.addEventListener('afterprint',()=>{document.title=title},{once:true})
-    window.print()
-  }
-
   return <>
     <div className="page-intro"><div><h1>주간보고</h1><p>한 주의 업무 내역과 근거를 검토하고 보고서를 확정합니다.</p></div></div>
     <section className="panel table-panel">
@@ -522,7 +555,7 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
           {!finalized && <button className={editable?'secondary':'primary'} disabled={busy}
             onClick={()=>updateReport('draft',`/reports/weekly/review?week=${visible.week_start}`,{})}><Sparkles size={15}/>
             {operation==='draft' ? '작성 중…' : editable ? '초안 다시 만들기' : '후속 조치 초안 만들기'}</button>}
-          {finalized && <button className="primary" onClick={printReport}><FileText size={15}/>PDF로 저장</button>}
+          {finalized && <button className="primary" onClick={()=>printWithFilename(weeklyReportFilename(visible))}><FileText size={15}/>PDF로 저장</button>}
           <button className="secondary" onClick={downloadReport} disabled={busy}><Download size={15}/>Markdown 내려받기</button>
         </div>}/>
         <p className="weekly-summary">{reportOpening(visible)}</p>
@@ -666,11 +699,19 @@ function App() {
     const result = await perform(()=>api('/requests/'+id+'/decision',{approve,note}), '검토 결과가 기록되었습니다.')
     if (result) await openDetail(id)
   }
+  async function confirmReceipts(csv) {
+    const result = await api('/receipts/confirm',{csv_text:csv})
+    if (result.confirmed_count) {
+      setDetail(null)
+      await refresh()
+    }
+    return result
+  }
   const currentNav = useMemo(()=>NAV.find(([id])=>id===page),[page])
   return <div className="shell">
     <aside className={'sidebar'+(mobile?' mobile-open':'')}>
       <a href="#overview" className="brand" onClick={e=>{e.preventDefault();open('overview')}}><div className="brand-icon"><SquareStack size={24}/></div><div><strong>Ops Workbench</strong><span>사내 운영 지원</span></div></a>
-      <nav aria-label="메인 메뉴">{NAV.filter(([id])=>id!=='weekly'||actor?.role==='reviewer').map(([id,label,Icon])=><a key={id} href={'#'+id} onClick={event=>{event.preventDefault();open(id)}} aria-current={id===page?'page':undefined}><Icon size={18}/><span>{label}</span>{id===page&&<ChevronRight size={15} className="nav-arrow"/>}</a>)}</nav>
+      <nav aria-label="메인 메뉴">{NAV.filter(([id])=>actor?.role==='reviewer'||!REVIEWER_PAGES.includes(id)).map(([id,label,Icon])=><a key={id} href={'#'+id} onClick={event=>{event.preventDefault();open(id)}} aria-current={id===page?'page':undefined}><Icon size={18}/><span>{label}</span>{id===page&&<ChevronRight size={15} className="nav-arrow"/>}</a>)}</nav>
       <div className="sidebar-foot"><div className="environment"><span className="environment-icon"><Activity size={16}/></span><div><strong>포트폴리오 데모</strong><span>{health?.database||'연결 확인 중'} · 가상 데이터</span></div></div></div>
     </aside>
     {mobile&&<button className="overlay" aria-label="메뉴 닫기" onClick={()=>setMobile(false)}/>}
@@ -684,6 +725,9 @@ function App() {
         {page==='overview' && <Overview key={actor.role} actor={actor} {...snapshot} busy={busy} open={open} flash={flash} onDetail={openDetail}
           onAnalyze={payload=>perform(()=>api('/requests',payload))} onSubmit={id=>perform(()=>api('/requests/'+id+'/submit',{}),'요청을 제출했습니다. 운영 승인자 역할에서 검토할 수 있습니다.')}/>}
         {page==='requests' && <Requests actor={actor} choices={snapshot.choices} rows={snapshot.requests} detail={detail} onDetail={openDetail} review={review} busy={busy} open={open}/>}
+        {page==='receipts' && (actor.role==='reviewer' ? <ReceiptIntake
+          onPreview={csv=>api('/receipts/preview',{csv_text:csv})} onConfirm={confirmReceipts}/> :
+          <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
         {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}

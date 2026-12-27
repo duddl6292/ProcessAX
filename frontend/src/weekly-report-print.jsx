@@ -1,10 +1,10 @@
 import React from 'react'
 import {createPortal} from 'react-dom'
-import './weekly-report-print.css'
+import './report-print.css'
 
 export function WeeklyReportPrint({report, groups, outcomes, provider, formatTime, formatEvent}) {
   const {review, draft, evidence} = report
-  return createPortal(<article className="weekly-print" aria-label="인쇄용 주간보고 확정본">
+  return createPortal(<article className="report-print" aria-label="인쇄용 주간보고 확정본">
     <header>
       <h1>장비 운영 주간보고 확정본</h1>
       <p className="print-period">{report.week_start} ~ {report.week_end} (한국시간)</p>

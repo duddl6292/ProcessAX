@@ -118,13 +118,21 @@ tbody tr:hover {background:#fbfdfc}
 .link-title:focus-visible {border-radius:3px}
 .status {display:inline-flex;align-items:center;gap:5px;font-weight:750;font-size:10px;background:#edf2f2;color:#37575a;white-space:nowrap;padding:4px 7px;border-radius:5px}
 .status>span {width:6px;height:6px;background:#769293;border-radius:50%}
-.status-allocate,.status-reserved,.status-submitted {background:#e2f3eb;color:#00614f}
-.status-allocate>span,.status-reserved>span,.status-submitted>span {background:#16876e}
+.status-allocate,.status-reserved,.status-submitted,.status-stock_received {background:#e2f3eb;color:#00614f}
+.status-allocate>span,.status-reserved>span,.status-submitted>span,.status-stock_received>span {background:#16876e}
 .status-pending,.status-purchase,.status-purchase_review,.status-clarify {background:#fff0cf;color:#755011}
 .status-pending>span,.status-purchase>span,.status-purchase_review>span,.status-clarify>span {background:#bc7a16}
 .status-limit,.status-no_evidence,.status-stock_conflict,.status-rejected {background:#fae9e3;color:#873f24}
 .status-limit>span,.status-no_evidence>span,.status-stock_conflict>span,.status-rejected>span {background:#c15b38}
 .detail-question {padding:13px 17px 0;font-size:15px;font-weight:750;overflow-wrap:anywhere}
+.detail-actions,.receipt-template {justify-content:flex-end;flex-wrap:wrap}
+.receipt-template {display:flex;justify-content:flex-start;gap:8px;margin:8px 0 16px}
+.receipt-form {display:grid;gap:8px;justify-items:start;padding:12px 17px 17px;font-size:12px}
+.receipt-form label {font-weight:750}
+.receipt-form input {max-width:100%;padding:6px}
+.receipt-form p {color:var(--muted)}
+.receipt-table td {max-width:15rem;overflow-wrap:anywhere}
+.receipt-event-id {display:block;margin-top:2px;overflow-wrap:anywhere}
 .detail-inner {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:22px;padding:17px}
 .detail-inner h3 {font-size:14px;margin-bottom:8px}
 .detail-inner p {font-size:12px;line-height:1.65}

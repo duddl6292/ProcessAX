@@ -48,6 +48,18 @@ def flow(url, executable=None, screenshots=None):
         values = detail.locator(".decision-values > div")
         expect(values.filter(has=desktop.get_by_text("승인 직전",exact=True)).locator("dd")).to_have_text("9개")
         expect(values.filter(has=desktop.get_by_text("승인 처리 직후",exact=True)).locator("dd")).to_have_text("7개")
+        desktop.evaluate("window.print = () => {}")
+        detail.get_by_role("button",name="검토서 PDF로 저장").click()
+        desktop.emulate_media(media="print")
+        review_sheet = desktop.get_by_role("article",name="인쇄용 장비 요청 검토서")
+        expect(review_sheet.get_by_text("입사자 장비 2대 확인",exact=True)).to_be_visible()
+        expect(review_sheet.get_by_text("ASSET-v3/approval",exact=False)).to_be_visible()
+        expect(desktop.get_by_role("navigation",name="메인 메뉴")).to_be_hidden()
+        assert desktop.pdf(path=str(screenshots/"request-review.pdf") if screenshots else None,
+                           prefer_css_page_size=True).startswith(b"%PDF-")
+        desktop.evaluate("window.dispatchEvent(new Event('afterprint'))")
+        desktop.emulate_media(media="screen")
+        expect(review_sheet).to_be_hidden()
         if screenshots:
             desktop.screenshot(path=str(screenshots/"approval.png"),full_page=True)
 

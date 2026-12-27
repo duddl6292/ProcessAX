@@ -27,6 +27,7 @@ from .domain import ACTORS, Actor, DomainError, ITEMS, SITES
 from .evaluate import evaluate
 from .model import Model
 from .publication import DocumentInput, build_document
+from .receipts import parse_receipts
 from .retrieval import documents, retrieve
 from .store import Store, json_value
 from .weekly_draft import Topic, weekly_draft
@@ -62,6 +63,11 @@ class DecisionInput(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
     approve: bool = Field(strict=True)
     note: str = Field(default="",max_length=240)
+
+
+class ReceiptInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    csv_text: str = Field(min_length=1,max_length=10_000)
 
 
 ReviewText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
@@ -204,6 +210,14 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False, de
     @app.get("/api/inventory")
     def inventory(actor: Actor = Depends(actor_from_cookie)):
         return app.state.store.inventory()
+
+    @app.post("/api/receipts/preview")
+    def preview_receipts(payload: ReceiptInput, actor: Actor = Depends(actor_from_cookie)):
+        return app.state.store.review_receipts(parse_receipts(payload.csv_text),actor)
+
+    @app.post("/api/receipts/confirm")
+    def confirm_receipts(payload: ReceiptInput, actor: Actor = Depends(actor_from_cookie)):
+        return app.state.store.review_receipts(parse_receipts(payload.csv_text),actor,confirm=True)
 
     @app.get("/api/knowledge")
     def knowledge(q: str = "", actor: Actor = Depends(actor_from_cookie)):

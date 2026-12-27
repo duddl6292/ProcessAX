@@ -1,5 +1,5 @@
 """Transactional repository for requests, inventory and audit events."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from .domain import Actor, DomainError, ITEMS, MAX_BY_ITEM, SEED_INVENTORY, SITES, TERMINAL
+from .receipts import RECEIPT_FIELDS
 from .retrieval import WIDTH, corpus, embedding, section_records
 
 SCHEMA = (
@@ -32,6 +33,12 @@ SCHEMA = (
         id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id),
         actor TEXT NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL, metadata TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS inventory_receipts (
+        receipt_id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id),
+        site TEXT NOT NULL, sku TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity > 0),
+        actor TEXT NOT NULL, created_at TEXT NOT NULL,
+        FOREIGN KEY(site,sku) REFERENCES inventory(site,sku)
+    )""",
     """CREATE TABLE IF NOT EXISTS supplemental_documents (
         id TEXT PRIMARY KEY, family TEXT NOT NULL, version TEXT NOT NULL,
         current INTEGER NOT NULL CHECK(current IN (0,1)), document TEXT NOT NULL,
@@ -51,6 +58,7 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_requests_actor_time ON requests(actor,updated_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_request_time ON audit_events(request_id,created_at)",
     "CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_events(event,created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_inventory_receipts_request ON inventory_receipts(request_id)",
 )
 
 
@@ -310,6 +318,83 @@ class Store:
             rows = self.execute(con,"""SELECT e.* FROM audit_events e JOIN requests r ON r.id=e.request_id
                                       WHERE """+" AND ".join(clause)+ " ORDER BY e.created_at DESC LIMIT 75",values).fetchall()
         return [dict(row) | {"metadata":json.loads(row["metadata"])} for row in rows]
+
+    def review_receipts(self, rows, actor, *, confirm=False):
+        if actor.role != "reviewer":
+            raise DomainError("receipt_forbidden", "운영 승인자만 입고 CSV를 검토할 수 있습니다.", 403)
+
+        ready = []
+        staged = {}
+        # Serialize receipt confirmations so concurrent files cannot over-receive the same request.
+        lock = self.workflow_lock("inventory-receipts") if confirm else nullcontext()
+        with lock, self.connection(write=confirm) as con:
+            for row in rows:
+                row["status"] = "invalid"
+                if row["errors"]:
+                    continue
+                error = self._receipt_error(con, row, staged)
+                if error:
+                    row["errors"].append(error)
+                elif row["status"] != "duplicate":
+                    row["status"] = "ready"
+                    ready.append(row)
+                    request_id = row["request_id"]
+                    staged[request_id] = staged.get(request_id, 0) + row["quantity"]
+
+            invalid_count = sum(row["status"] == "invalid" for row in rows)
+            if confirm and not invalid_count:
+                for row in ready:
+                    self._post_receipt(con, row, actor)
+                    row["status"] = "confirmed"
+
+        return {
+            "rows": rows,
+            "ready_count": sum(row["status"] == "ready" for row in rows),
+            "invalid_count": invalid_count,
+            "duplicate_count": sum(row["status"] == "duplicate" for row in rows),
+            "confirmed_count": sum(row["status"] == "confirmed" for row in rows),
+        }
+
+    def _receipt_error(self, con, row, staged):
+        receipt = self.execute(con, "SELECT * FROM inventory_receipts WHERE receipt_id=?",
+                               (row["receipt_id"],)).fetchone()
+        if receipt is not None:
+            if any(receipt[key] != row[key] for key in RECEIPT_FIELDS):
+                return "이미 사용한 입고 ID의 내용과 다릅니다."
+            row["status"] = "duplicate"
+            return None
+
+        request = self.execute(con, """
+            SELECT status, analysis, (SELECT COALESCE(SUM(quantity),0)
+               FROM inventory_receipts WHERE request_id=requests.id) AS received
+            FROM requests WHERE id=?
+        """, (row["request_id"],)).fetchone()
+        if request is None or request["status"] != "purchase_review":
+            return "구매 검토 접수 상태인 요청만 입고할 수 있습니다."
+
+        intent = json.loads(request["analysis"])["intent"]
+        if any(row[key] != intent[key] for key in ("site", "sku")):
+            return "구매 요청의 사업장 또는 장비 코드와 다릅니다."
+
+        remaining = intent["quantity"] - request["received"] - staged.get(row["request_id"], 0)
+        if row["quantity"] > remaining:
+            return f"남은 입고 가능 수량 {remaining}개를 초과했습니다."
+        return None
+
+    def _post_receipt(self, con, row, actor):
+        updated = self.execute(con, """
+            UPDATE inventory SET on_hand=on_hand+? WHERE site=? AND sku=? RETURNING on_hand
+        """, (row["quantity"],row["site"],row["sku"])).fetchone()
+        if updated is None:
+            raise DomainError("receipt_inventory_missing", "입고할 재고 항목을 확인해 주세요.")
+        entry = tuple(row[key] for key in RECEIPT_FIELDS)
+        self.execute(con,"""
+            INSERT INTO inventory_receipts (receipt_id,request_id,site,sku,quantity,actor,created_at)
+            VALUES (?,?,?,?,?,?,?)
+        """, (*entry,actor.id,now()))
+        self.event(con,row["request_id"],actor.id,"stock_received",{
+            "receipt_id":row["receipt_id"],"received_qty":row["quantity"],"on_hand_after":updated["on_hand"],
+        })
 
     def weekly_activity(self, start_utc: str, end_utc: str):
         decisions = tuple(sorted(TERMINAL))

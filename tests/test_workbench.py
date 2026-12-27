@@ -15,6 +15,7 @@ from opsworkbench.domain import ACTORS, DomainError
 from opsworkbench.evaluate import evaluate
 from opsworkbench.model import Model, ModelIntent, PolicySummary, baseline_intent
 from opsworkbench.publication import DocumentInput, build_document
+from opsworkbench.receipts import parse_receipts
 from opsworkbench.retrieval import documents, retrieve
 from opsworkbench.store import Store
 from opsworkbench.weekly_draft import weekly_draft
@@ -237,6 +238,19 @@ def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
                 claims = [pool.submit(store.claim_weekly_notification,"2026-01-05") for store in (first,second)]
                 assert sum(future.result(timeout=15) is not None for future in claims) == 1
                 assert second.weekly_notification("2026-01-05")["attempts"] == 1
+
+            purchase = add(first,w1,"대전 노트북 1대 신청")
+            w1.submit(purchase["id"],REQUESTER)
+            assert w1.review(purchase["id"],REVIEWER,True,"구매 검토")["status"] == "purchase_review"
+            files = [parse_receipts("receipt_id,request_id,site,sku,quantity\n"
+                                    f'{name},{purchase["id"]},daejeon,LAP-14,1') for name in ("PG-IN-1","PG-IN-2")]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                operations = [pool.submit(store.review_receipts, rows, REVIEWER, confirm=True)
+                              for store,rows in zip((first,second),files)]
+                results = [operation.result(timeout=15) for operation in operations]
+            assert sorted(row["confirmed_count"] for row in results) == [0,1]
+            assert sorted(row["invalid_count"] for row in results) == [0,1]
+            assert second.stock("daejeon","LAP-14")["available"] == 1
         finally:
             w1.close()
             w2.close()
@@ -524,6 +538,52 @@ def test_weekly_review_finalizes_the_saved_snapshot_and_reopens(tmp_path,monkeyp
         assert restarted.get("/api/reports/weekly",params=params).json()["counts"]["received"] == 2
         assert restarted.get(review,params=params).json() == frozen
         assert frozen["counts"]["received"] == 1
+
+
+def test_receipt_csv_validation_atomic_confirmation_and_replay(tmp_path):
+    with TestClient(create_app(tmp_path,enable_gemini=False,weekly_demo=True)) as browser:
+        session(browser,"reviewer")
+        requests = browser.get("/api/requests").raise_for_status().json()
+        purchase = next(row for row in requests if row["status"] == "purchase_review")
+        request_id = purchase["id"]
+        store = browser.app.state.store
+        header = "\ufeffreceipt_id,request_id,site,sku,quantity"
+        valid = f"IN-001,{request_id},daejeon,LAP-14,1"
+
+        def post(action,*rows):
+            return browser.post("/api/receipts/"+action,json={"csv_text":"\n".join((header,*rows))})
+
+        session(browser)
+        assert post("preview",valid).status_code == 403
+        assert post("confirm",valid).status_code == 403
+        session(browser,"reviewer")
+        initial = store.stock("daejeon","LAP-14")
+        assert post("preview").status_code == 422
+        invalid = post("preview",f",,{request_id},UNKNOWN,0", f"IN-B,{request_id},nocity,LAP-14,1").raise_for_status().json()
+        assert invalid["invalid_count"] == 2
+        assert len(invalid["rows"][0]["errors"]) >= 3
+        assert post("preview",valid,valid).raise_for_status().json()["invalid_count"] == 2
+        mismatched = f"IN-002,{request_id},seoul,LAP-14,1"
+        blocked = post("confirm",valid,mismatched).raise_for_status().json()
+        assert blocked["invalid_count"] == 1 and blocked["confirmed_count"] == 0
+        assert post("preview",valid).raise_for_status().json()["ready_count"] == 1
+        assert store.stock("daejeon","LAP-14") == initial
+
+        result = post("confirm",valid).raise_for_status().json()
+        assert result["confirmed_count"] == 1 and result["rows"][0]["status"] == "confirmed"
+        assert store.stock("daejeon","LAP-14")["available"] == initial["available"] + 1
+        assert store.stock("daejeon","LAP-14")["reserved"] == initial["reserved"]
+        assert post("confirm",valid).raise_for_status().json()["duplicate_count"] == 1
+        assert post("confirm",valid[:-1]+"2").raise_for_status().json()["invalid_count"] == 1
+        assert post("confirm",valid.replace("IN-001","IN-003")).raise_for_status().json()["invalid_count"] == 1
+        pending_id = next(row["id"] for row in requests if row["status"] == "pending")
+        assert post("preview",f"IN-004,{pending_id},daejeon,KEY-01,1").raise_for_status().json()["invalid_count"] == 1
+        detail = browser.get(f"/api/requests/{request_id}").raise_for_status().json()
+        assert detail["status"] == "purchase_review"
+        assert [event["event"] for event in detail["audit"]].count("stock_received") == 1
+        receipt = next(event for event in detail["audit"] if event["event"] == "stock_received")
+        assert receipt["metadata"] == {"receipt_id":"IN-001","received_qty":1,"on_hand_after":initial["on_hand"]+1}
+        assert browser.get("/api/reports/weekly").json()["counts"] == {"received":3,"processed":2,"pending":1}
 
 
 def test_weekly_notification_uses_frozen_counts_and_retries_without_resending_success(tmp_path, monkeypatch):
