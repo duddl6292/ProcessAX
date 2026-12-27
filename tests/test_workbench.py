@@ -69,14 +69,17 @@ def test_workflow_routes(system,text,expected):
 
 
 def test_publish_and_retrieve_current(system):
-    store,_ = system
+    store,workflows = system
     def publish(version,text):
         return store.publish(build_document(DocumentInput(code="TEAM-OPS",title="검토 업무 보충 안내",version=version,visibility="staff",markdown=text)))
     old = publish("1.0","## 보충 절차\n보충 업무에는 청람출입표와 보관 담당 확인이 필요하다.")
+    saved = add(store,workflows,"청람출입표")
+    assert any(source["doc_id"] == old["id"] for source in saved["analysis"]["evidence"])
     current = publish("2.0","## 최신 보충 절차\n보충 업무에는 청람출입표와 책무 담당 확인이 필요하다.")
     refs = [item["doc_id"] for item in retrieve("청람출입표","staff",vector_store=store)]
     assert current["id"] in refs
     assert old["id"] not in refs
+    assert store.get(saved["id"],REQUESTER)["analysis"] == saved["analysis"]
     assert any(doc["id"]==old["id"] and not doc["current"] for doc in documents("staff",store))
     with pytest.raises(DomainError,match="이미 등록"):
         publish("2.0","## 테스트\n같은 버전의 다른 문서가 앞선 규정을 덮어쓰는지 확인한다.")
@@ -140,6 +143,8 @@ def test_duplicate_approval_is_idempotent(system):
 def test_purchase_review_does_not_reserve(system):
     store,workflows = system
     item = add(store,workflows,"대전 노트북 1대 신청")
+    assert item["analysis"]["inventory"]["available"] == 0
+    assert "BUY-v2/shortage" in item["analysis"]["policy_refs"]
     workflows.submit(item["id"],REQUESTER)
     result = workflows.review(item["id"],REVIEWER,True,"구매 부서 확인")
     assert result["status"] == "purchase_review"
@@ -167,6 +172,7 @@ def test_reviewer_and_requester_permissions(system):
 
 def assert_concurrent_reservation(store,workflows):
     drafts = [add(store,workflows,LAST_MONITOR) for _ in range(2)]
+    assert [draft["analysis"]["inventory"]["available"] for draft in drafts] == [1,1]
     for draft in drafts:
         workflows.submit(draft["id"],REQUESTER)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -174,7 +180,10 @@ def assert_concurrent_reservation(store,workflows):
         results = {operation.result(timeout=15)["status"] for operation in actions}
     assert results == {"reserved","stock_conflict"}
     assert store.stock("daejeon","MON-24")["available"] == 0
-    assert sum(event["metadata"].get("reserved_qty",0) for event in store.audit(REVIEWER)) == 1
+    events = {event["event"]:event["metadata"] for event in store.audit(REVIEWER)}
+    assert events["reserved"]["reserved_qty"] == 1 and events["stock_conflict"]["reserved_qty"] == 0
+    assert events["reserved"]["inventory_check"] == {"available_before":1,"available_after":0}
+    assert events["stock_conflict"]["inventory_check"] == {"available_before":0,"available_after":0}
 
 
 def test_last_available_stock_cannot_be_double_booked(system):
@@ -203,6 +212,9 @@ def test_postgres_pgvector_and_two_workers(tmp_path,monkeypatch):
                         for row,engine in zip(requests,[w1,w2])]
                 assert {future.result(timeout=15)["status"] for future in work} == {"reserved","stock_conflict"}
                 assert first.stock("daejeon","MON-24")["available"] == 0
+            decisions = {event["event"]:event["metadata"] for event in second.audit(REVIEWER)}
+            assert decisions["reserved"]["inventory_check"] == {"available_before":1,"available_after":0}
+            assert decisions["stock_conflict"]["inventory_check"] == {"available_before":0,"available_after":0}
             report = weekly_report(second,date(2026,1,5))
             assert report["counts"] == {"received":2,"processed":2,"pending":0}
             assert report["outcomes"]["stock_conflict"] == 1
@@ -390,6 +402,34 @@ def test_weekly_draft_is_grounded_and_keeps_database_counts(client,variant,caplo
     assert action["events"] == before["evidence"]["processed"]
     assert any(source["ref"] == "BUY-v2/budget" for source in action["sources"])
     assert ("품목별 견적과 비용 코드를 확인하세요." == action["text"]) == (variant == "valid")
+
+
+def test_decision_demo_keeps_the_inventory_seen_at_each_step(tmp_path):
+    with TestClient(create_app(tmp_path,enable_gemini=False,decision_demo=True)) as browser:
+        store = browser.app.state.store
+        assert store.root != tmp_path and store.engine == "SQLite"
+        session(browser,"reviewer")
+        requests = browser.get("/api/requests").raise_for_status().json()
+        assert len(requests) == 2
+        for request in requests:
+            analysis = request["analysis"]
+            assert request["status"] == "pending" and analysis["route"] == "allocate"
+            assert analysis["inventory"]["available"] == 1 and analysis["inventory_checked_at"]
+            assert "ASSET-v3/approval" in analysis["policy_refs"]
+            assert {rule["ref"] for rule in analysis["evidence"]} >= set(analysis["policy_refs"])
+        first, second = [f'/api/requests/{row["id"]}' for row in requests]
+        payload = {"approve":True,"note":"시연 검토"}
+        assert browser.post(first+"/decision",json=payload).raise_for_status().json()["status"] == "reserved"
+        assert browser.post(second+"/decision",json=payload).raise_for_status().json()["status"] == "stock_conflict"
+
+        with store.connection(write=True) as con:
+            store.execute(con,"UPDATE inventory SET on_hand=on_hand+3 WHERE site=? AND sku=?",("daejeon","MON-24"))
+        for path, status, available in ((first,"reserved",1),(second,"stock_conflict",0)):
+            detail = browser.get(path).raise_for_status().json()
+            assert detail["analysis"]["inventory"]["available"] == 1
+            assert detail["current_inventory"]["available"] == 3 and detail["reviewer_name"] == REVIEWER.name
+            decision = next(event for event in detail["audit"] if event["event"] == status)
+            assert decision["metadata"]["inventory_check"] == {"available_before":available,"available_after":0}
 
 
 def test_weekly_demo_preserves_three_auditable_cases_after_provider_timeout(tmp_path, monkeypatch):

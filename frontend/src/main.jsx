@@ -170,29 +170,95 @@ function RequestTable({rows,onDetail}) {
     </tr>)}</tbody></table></div>
 }
 
-function Requests({actor,rows,detail,onDetail,review,busy,open}) {
+function DecisionTimeline({detail,choices}) {
+  const {analysis} = detail
+  const {intent,inventory} = analysis
+  const finalEvent = detail.audit?.find(event=>event.event===detail.status)
+  const inventoryCheck = finalEvent?.metadata?.inventory_check
+  const availableBefore = inventoryCheck?.available_before
+  const missingStockLabel = inventoryCheck ? '재고 항목 없음' : '당시 기록 없음'
+  const policyRefs = analysis.policy_refs ?? []
+  const applied = analysis.evidence.filter(source=>policyRefs.includes(source.ref))
+  const related = analysis.evidence.filter(source=>!policyRefs.includes(source.ref))
+  const expectsInventoryCheck = ['reserved','stock_conflict'].includes(detail.status)
+  return <div>
+    <h3>요청 판단 과정</h3>
+    <ol className="decision-timeline">
+      <li>
+        <h4>요청 해석</h4>
+        <dl className="decision-values">
+          <div><dt>사업장</dt><dd>{choices.sites[intent.site] ?? '확인 필요'}</dd></div>
+          <div><dt>장비</dt><dd>{choices.items[intent.sku] ?? '확인 필요'}</dd></div>
+          <div><dt>요청 수량</dt><dd>{intent.quantity == null ? '확인 필요' : `${intent.quantity}개`}</dd></div>
+        </dl>
+      </li>
+      <li>
+        <h4>{applied.length ? '적용 규정' : '분석에서 확인한 규정'}</h4>
+        <SourceRows sources={applied.length ? applied : related}/>
+        {applied.length > 0 && related.length > 0 && <details className="decision-extra">
+          <summary>함께 검색한 규정 {related.length}건</summary><SourceRows sources={related}/>
+        </details>}
+      </li>
+      <li>
+        <h4>가용 재고 확인</h4>
+        <dl className="decision-values">
+          <div><dt>요청 분석 시</dt><dd>{inventory ? `${inventory.available}개` : '조회 기록 없음'}</dd>
+            {inventory && analysis.inventory_checked_at && <small>{displayDate(analysis.inventory_checked_at)}</small>}</div>
+          {(inventoryCheck || expectsInventoryCheck) && <div className={detail.status==='stock_conflict'?'decision-stock-alert':undefined}>
+            <dt>승인 직전</dt>
+            <dd>{availableBefore == null ? missingStockLabel : `${availableBefore}개`}</dd>
+          </div>}
+          {inventoryCheck?.available_after != null && <div><dt>승인 처리 직후</dt><dd>{inventoryCheck.available_after}개</dd></div>}
+        </dl>
+        {detail.status==='stock_conflict' && <p className="decision-stock-explanation">
+          {availableBefore != null
+            ? `승인 직전 가용 ${availableBefore}개가 요청 ${intent.quantity}개보다 적어 예약을 보류했습니다.`
+            : '승인 시 가용 재고 조건을 충족하지 못해 예약을 보류했습니다.'}
+        </p>}
+      </li>
+      <li>
+        <h4>처리 경로 제안</h4>
+        <p className="decision-result"><Status value={analysis.route}/><span>{analysis.message}</span></p>
+      </li>
+      <li>
+        <h4>담당자 결정</h4>
+        <p className="decision-result"><strong>{LABELS[detail.status]}</strong>
+          {detail.reviewer_name && <span>{detail.reviewer_name} · {displayDate(finalEvent?.created_at ?? detail.updated_at)}</span>}
+          {finalEvent?.metadata?.reserved_qty > 0 && <span>{finalEvent.metadata.reserved_qty}개 예약</span>}
+        </p>
+        {detail.review_note && <p className="info-note"><strong>검토 메모</strong> {detail.review_note}</p>}
+      </li>
+    </ol>
+  </div>
+}
+
+function Requests({actor,choices,rows,detail,onDetail,review,busy,open}) {
   const [filter,setFilter] = useState('all')
   const [note,setNote] = useState('')
-  useEffect(()=>setNote(''),[detail?.id])
+  const detailPanel = useRef(null)
+  useEffect(()=>{
+    setNote('')
+    detailPanel.current?.scrollIntoView({block:'start'})
+  },[detail?.id])
   return <>
     <div className="page-intro"><div><h1>요청 및 승인</h1><p>검토 근거와 처리 내역을 확인하세요.</p></div><button className="secondary" onClick={()=>open('overview')}><Plus size={17}/> 워크벤치 열기</button></div>
     <section className="panel table-panel">
       <PanelTitle icon={ClipboardList} title={actor.role==='reviewer'?'운영 요청 목록':'내 요청 목록'} action={<select aria-label="요청 상태 필터" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">전체 상태</option><option value="pending">승인 대기</option><option value="reserved">예약 완료</option><option value="purchase_review">구매 검토</option><option value="stock_conflict">재고 변경</option></select>}/>
       <RequestTable rows={filter==='all' ? rows : rows.filter(row=>row.status===filter)} onDetail={onDetail}/>
     </section>
-    {detail && <section className="panel detail-panel">
+    {detail && <section className="panel detail-panel" ref={detailPanel}>
       <PanelTitle icon={FileText} title={'요청 #' + shortId(detail.id)} action={<Status value={detail.status}/>}/>
-      <div className="detail-inner"><div><h3>{detail.question}</h3><p className="soft-text">요청 분석 당시 안내</p><p>{detail.analysis.message}</p>
-        {detail.current_inventory && <div className="inventory-strip"><Boxes size={17}/><span>{detail.current_inventory.site_name} · 최신 가용 재고</span><strong>{detail.current_inventory.available}개</strong></div>}
-        {detail.status==='stock_conflict' && <p className="info-note">승인 전에 가용 재고가 줄어 예약을 보류했습니다. 최신 재고를 확인해 주세요.</p>}
-        <SourceRows sources={detail.analysis.evidence}/>
+      <p className="detail-question">{detail.question}</p>
+      <div className="detail-inner"><DecisionTimeline detail={detail} choices={choices}/><div>
+        {detail.current_inventory && <div className="inventory-strip"><Boxes size={17}/><span>{detail.current_inventory.site_name} · 현재 가용 재고</span><strong>{detail.current_inventory.available}개</strong></div>}
         {actor.role==='reviewer' && detail.status==='pending' && <div className="decision-form">
           <label htmlFor="decision-note">검토 메모</label><textarea id="decision-note" value={note} maxLength={240} onChange={e=>setNote(e.target.value)} placeholder="선택 입력"/>
           <div className="buttons"><button className="primary" disabled={busy} onClick={()=>review(detail.id,true,note)}><Check size={16}/> 요청 승인</button><button className="secondary" disabled={busy} onClick={()=>review(detail.id,false,note)}><X size={16}/> 반려</button></div>
         </div>}
-        {detail.review_note && <p className="info-note"><strong>검토 메모</strong> {detail.review_note}</p>}
-      </div><div><h3>실행 단계</h3><ol className="steps">{detail.analysis.trace.map(step=><li key={step.step}><span>{TRACE_NAMES[step.step] || step.step}</span><small>{step.duration_ms.toFixed(2)} ms</small></li>)}</ol>
         <h3>처리 이력</h3><ol className="steps">{(detail.audit||[]).map(event=><li key={event.id}><span>{LABELS[event.event] || event.event}</span><small>{displayDate(event.created_at)}</small></li>)}</ol>
+        <details className="decision-extra"><summary>기술 실행 단계</summary><ol className="steps">
+          {detail.analysis.trace.map(step=><li key={step.step}><span>{TRACE_NAMES[step.step] || step.step}</span><small>{step.duration_ms.toFixed(2)} ms</small></li>)}
+        </ol></details>
       </div></div>
     </section>}
   </>
@@ -617,7 +683,7 @@ function App() {
       <>
         {page==='overview' && <Overview key={actor.role} actor={actor} {...snapshot} busy={busy} open={open} flash={flash} onDetail={openDetail}
           onAnalyze={payload=>perform(()=>api('/requests',payload))} onSubmit={id=>perform(()=>api('/requests/'+id+'/submit',{}),'요청을 제출했습니다. 운영 승인자 역할에서 검토할 수 있습니다.')}/>}
-        {page==='requests' && <Requests actor={actor} rows={snapshot.requests} detail={detail} onDetail={openDetail} review={review} busy={busy} open={open}/>}
+        {page==='requests' && <Requests actor={actor} choices={snapshot.choices} rows={snapshot.requests} detail={detail} onDetail={openDetail} review={review} busy={busy} open={open}/>}
         {page==='inventory' && <Inventory rows={snapshot.inventory}/>}
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}

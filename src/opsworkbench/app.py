@@ -22,13 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
+from .demo_data import seed_decision_demo, seed_weekly_demo
 from .domain import ACTORS, Actor, DomainError, ITEMS, SITES
 from .evaluate import evaluate
 from .model import Model
 from .publication import DocumentInput, build_document
 from .retrieval import documents, retrieve
 from .store import Store, json_value
-from .weekly_demo import seed_weekly_demo
 from .weekly_draft import Topic, weekly_draft
 from .weekly_report import report_week, weekly_report
 from .weekly_webhook import send_weekly_webhook
@@ -75,7 +75,7 @@ class WeeklyFinalization(BaseModel):
     note: str = Field(default="", max_length=800)
 
 
-def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
+def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False, decision_demo=False):
     local = dotenv_values(Path.cwd() / ".env", encoding="utf-8-sig", interpolate=False)
     settings = {**local, **os.environ}
     root = Path(root or settings.get("OPS_DATA_DIR") or ".workbench")
@@ -92,10 +92,12 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
     @asynccontextmanager
     async def lifespan(app):
         with ExitStack() as resources:
-            if weekly_demo:
-                directory = resources.enter_context(TemporaryDirectory(prefix="processax-weekly-"))
+            if weekly_demo or decision_demo:
+                prefix = "processax-decision-" if decision_demo else "processax-weekly-"
+                directory = resources.enter_context(TemporaryDirectory(prefix=prefix))
                 store = Store(Path(directory))
-                seed_weekly_demo(store)
+                seed = seed_decision_demo if decision_demo else seed_weekly_demo
+                seed(store)
             else:
                 store = Store(root,dsn)
             workflows = Workflows(store,Model(key,model_name))
@@ -187,7 +189,9 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False):
             raise DomainError("request_missing","요청을 찾을 수 없습니다.",404)
         intent = item["analysis"]["intent"]
         live = app.state.store.stock(intent["site"],intent["sku"]) if intent["site"] and intent["sku"] else None
-        return item | {"audit":app.state.store.audit(actor,request_id),"current_inventory":live}
+        reviewer = ACTORS["reviewer"]
+        reviewer_name = reviewer.name if item["reviewed_by"] == reviewer.id else item["reviewed_by"]
+        return item | {"audit":app.state.store.audit(actor,request_id),"current_inventory":live,"reviewer_name":reviewer_name}
 
     @app.post("/api/requests/{request_id}/submit")
     def submit(request_id: str, actor: Actor = Depends(actor_from_cookie)):

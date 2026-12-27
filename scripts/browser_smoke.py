@@ -43,6 +43,11 @@ def flow(url, executable=None, screenshots=None):
         desktop.get_by_role("button",name="요청 승인").click()
         expect(desktop.locator(".detail-panel .status-reserved")).to_be_visible()
         expect(desktop.get_by_text("검토 메모 입사자 장비 2대 확인",exact=False)).to_be_visible()
+        detail = desktop.locator(".detail-panel")
+        expect(detail.get_by_role("heading",name="요청 판단 과정")).to_be_visible()
+        values = detail.locator(".decision-values > div")
+        expect(values.filter(has=desktop.get_by_text("승인 직전",exact=True)).locator("dd")).to_have_text("9개")
+        expect(values.filter(has=desktop.get_by_text("승인 처리 직후",exact=True)).locator("dd")).to_have_text("7개")
         if screenshots:
             desktop.screenshot(path=str(screenshots/"approval.png"),full_page=True)
 

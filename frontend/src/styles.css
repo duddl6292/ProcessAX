@@ -124,9 +124,24 @@ tbody tr:hover {background:#fbfdfc}
 .status-pending>span,.status-purchase>span,.status-purchase_review>span,.status-clarify>span {background:#bc7a16}
 .status-limit,.status-no_evidence,.status-stock_conflict,.status-rejected {background:#fae9e3;color:#873f24}
 .status-limit>span,.status-no_evidence>span,.status-stock_conflict>span,.status-rejected>span {background:#c15b38}
-.detail-inner {display:grid;grid-template-columns:1.4fr 1fr;gap:18px;padding:17px}
+.detail-question {padding:13px 17px 0;font-size:15px;font-weight:750;overflow-wrap:anywhere}
+.detail-inner {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:22px;padding:17px}
 .detail-inner h3 {font-size:14px;margin-bottom:8px}
 .detail-inner p {font-size:12px;line-height:1.65}
+.detail-inner .decision-form {margin:10px 0 17px}
+.decision-timeline {display:grid;gap:0;margin:0;list-style:none;padding:0 0 0 12px;border-left:2px solid var(--border)}
+.decision-timeline > li {position:relative;padding:6px 0 12px;min-width:0}
+.decision-timeline > li::before {content:'';position:absolute;top:12px;left:-17px;width:8px;height:8px;border:2px solid #fff;border-radius:50%;background:var(--accent);box-sizing:content-box}
+.decision-timeline h4 {font-size:13px;margin:0 0 6px}
+.decision-values {display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.decision-values > div {flex:1 0 105px;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--light)}
+.decision-values dt,.decision-values small {font-size:10px;color:var(--muted)}
+.decision-values dd {margin:3px 0 0;font-size:12px;font-weight:750;overflow-wrap:anywhere}
+.decision-values .decision-stock-alert {border-color:#e4bbae;background:#fff3ec}
+.decision-stock-alert dd,.decision-stock-explanation {color:#873f24}
+.decision-stock-explanation {padding-top:6px}
+.decision-extra summary {cursor:pointer;color:var(--accent);font-size:12px}
+.decision-result {display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
 .steps {margin:8px 0 16px;list-style:none;padding:0}
 .steps li {font-size:11px;display:flex;justify-content:space-between;gap:7px;border-bottom:1px solid #e2ecea;padding:7px 0}
 .steps small {color:var(--muted);font-variant-numeric:tabular-nums}

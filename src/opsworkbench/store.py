@@ -265,12 +265,18 @@ class Store:
             analysis = json.loads(row["analysis"])
             info = analysis["intent"]
             status, delta = "rejected", 0
+            metadata = {"requested_approval": approve}
             if approve and analysis["route"] == "purchase":
                 status = "purchase_review"
             elif approve:
                 sku, site, quantity = info["sku"],info["site"],info["quantity"]
                 if sku not in MAX_BY_ITEM or not 1 <= quantity <= MAX_BY_ITEM[sku]:
                     raise DomainError("rules_changed","현재 장비 지급 한도를 확인해 주세요.")
+                # Capture the availability that the reservation will actually test.
+                query = "SELECT on_hand-reserved AS available FROM inventory WHERE site=? AND sku=?"
+                if self.dsn:
+                    query += " FOR UPDATE"
+                before = self.execute(con,query,(site,sku)).fetchone()
                 update = self.execute(con,
                     """UPDATE inventory SET reserved=reserved+?
                        WHERE site=? AND sku=? AND on_hand-reserved>=?""",(quantity,site,sku,quantity))
@@ -279,9 +285,14 @@ class Store:
                     status,delta = "reserved",quantity
                 else:
                     status = "stock_conflict"
+                available = before["available"] if before is not None else None
+                metadata["inventory_check"] = {
+                    "available_before": available,
+                    "available_after": available - delta if available is not None else None,
+                }
             self.execute(con,"UPDATE requests SET status=?, updated_at=?, reviewed_by=?, review_note=? WHERE id=?",
                          (status,now(),actor.id,note,req_id))
-            self.event(con,req_id,actor.id,status,{"requested_approval":approve,"reserved_qty":delta})
+            self.event(con,req_id,actor.id,status,metadata | {"reserved_qty":delta})
         return self.get(req_id,actor)
 
     def audit(self, actor, req_id=None):

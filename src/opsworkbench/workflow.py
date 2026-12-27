@@ -11,6 +11,7 @@ from langgraph.types import Command, interrupt
 
 from .domain import ACTORS, Actor, DomainError, MAX_BY_ITEM, TERMINAL
 from .retrieval import canonical, retrieve
+from .store import now
 
 
 class InventoryLookup(BaseModel):
@@ -26,6 +27,8 @@ class AnalysisState(TypedDict, total=False):
     provider: str
     evidence: list
     inventory: dict | None
+    inventory_checked_at: str
+    policy_refs: list[str]
     route: str
     message: str
     missing: list
@@ -105,7 +108,7 @@ class Workflows:
         start = perf_counter()
         intent = state["intent"]
         quantity = self.inventory_tool.invoke({"site":intent["site"],"sku":intent["sku"]})
-        return timed(state,"read_inventory",start,inventory=quantity)
+        return timed(state,"read_inventory",start,inventory=quantity,inventory_checked_at=now())
 
     def route(self,state):
         start = perf_counter()
@@ -139,7 +142,7 @@ class Workflows:
         if refs:
             evidence = [canonical(ref) for ref in refs] + [entry for entry in evidence if entry["ref"] not in refs]
         return timed(state,"apply_rules",start,route=route,evidence=evidence[:4],message=message,
-                     missing=missing,inventory=inventory)
+                     missing=missing,inventory=inventory,policy_refs=refs)
 
     def explain(self,state):
         start = perf_counter()
