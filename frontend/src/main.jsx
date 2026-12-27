@@ -592,12 +592,48 @@ function WeeklyReport({week,onWeek,onDetail,reviewEdit,onReviewEdit}) {
   </>
 }
 
-function Evaluation({measurement}) {
+function WorkflowChecks() {
+  const [result,setResult] = useState(null)
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  async function run() {
+    setBusy(true)
+    setError('')
+    setResult(null)
+    try {setResult(await api('/evaluation/workflows',{}))}
+    catch (failure) {setError(failure.message)}
+    finally {setBusy(false)}
+  }
+  const stepLabels = {...TRACE_NAMES,human_approval:'담당자 승인',inventory_recheck:'가용 재고 재확인',
+    audit_event:'감사 기록',weekly_activity:'이번 주 실적 집계',policy_retrieval:'규정 근거 조회',
+    simulated_timeout:'응답 시간 초과 재현',rules_fallback:'규칙 기반 후속 조치'}
+  return <section className="panel table-panel" aria-busy={busy}>
+    <PanelTitle icon={ShieldCheck} title="업무 판단 검증"
+      action={<button className="primary" disabled={busy} onClick={run}>{busy?'검증 중…':'검증 실행'}</button>}/>
+    <p className="table-note">가상 사례를 실행해 처리 경로, 적용 규정, 재고 수량, 오류 시 대체 동작을 비교합니다.</p>
+    {error && <p className="weekly-feedback" role="alert">{error}</p>}
+    {result && <>
+      <p className="table-note" role="status">{result.cases.length}건 중 {result.passed}건 통과</p>
+      <div className="verification-cases">{result.cases.map(item=><details key={item.title} className="weekly-action" open={!item.passed}>
+        <summary><strong>{item.title}</strong><span className={item.passed?'plain-badge':'warn-text'}>{item.passed?'통과':'불일치'}</span></summary>
+        <p>{item.steps.map(step=>stepLabels[step]||step).join(' → ')}</p>
+        <div className="table-scroll"><table><thead><tr><th>판정 항목</th><th>기대</th><th>실제</th><th>결과</th></tr></thead>
+          <tbody>{item.checks.map(check=><tr key={check.label}><td>{check.label}</td>
+            <td><code>{JSON.stringify(check.expected)}</code></td><td><code>{JSON.stringify(check.actual)}</code></td>
+            <td>{check.passed?'일치':'불일치'}</td></tr>)}</tbody>
+        </table></div>
+      </details>)}</div>
+    </>}
+  </section>
+}
+
+function Evaluation({measurement,canVerify}) {
   const [selected,setSelected] = useState('hybrid')
   const [onlyMisses,setOnlyMisses] = useState(false)
   const modes=measurement?.modes||{}
   const selectedMode=modes[selected]
   return <><div className="page-intro"><div><h1>검색 평가</h1><p>가상 규정 질의에서 키워드 검색과 하이브리드 검색을 비교합니다.</p></div><span className="solid-badge"><span /> {measurement?.case_count||0}개 평가 질의</span></div>
+    {canVerify && <WorkflowChecks/>}
     <section className="panel table-panel"><PanelTitle icon={FlaskConical} title="검색 성능 비교" action={<span className="plain-badge">{measurement?.vector_backend} 벡터 연산</span>}/>
       <div className="table-scroll"><table><thead><tr><th>검색 방식</th><th>Hit@1</th><th>Hit@3</th><th>MRR@3</th><th>근거 없는 질의 보류</th><th>권한 위반 / 구버전</th></tr></thead>
       <tbody>{Object.entries(modes).map(([name,value])=><tr key={name}><td><strong>{name==='hybrid'?'하이브리드':'키워드'}</strong></td><td>{value.hit_at_1}/{value.answerable}</td><td>{value.hit_at_3}/{value.answerable}</td><td>{value.mrr_at_3.toFixed(3)}</td><td>{value.abstained}/{value.unanswerable}</td><td>{value.restricted_results} / {value.wrong_version_results}</td></tr>)}</tbody></table></div>
@@ -732,7 +768,7 @@ function App() {
         {page==='knowledge' && <Knowledge docs={snapshot.policies} actor={actor} onPublish={payload=>perform(()=>api('/knowledge/documents',payload),'현행 검색 문서에 등록했습니다.')}/>}
         {page==='audit' && <Audit events={snapshot.events} onDetail={openDetail}/>}
         {page==='weekly' && (actor.role==='reviewer' ? <WeeklyReport week={reportWeek} onWeek={setReportWeek} onDetail={openDetail} reviewEdit={reviewEdit} onReviewEdit={setReviewEdit}/> : <section className="panel"><Empty icon={ShieldCheck} title="운영 승인자 전용">우측 상단에서 운영 승인자로 전환해 주세요.</Empty></section>)}
-        {page==='evaluation' && <Evaluation measurement={measurement}/>}
+        {page==='evaluation' && <Evaluation measurement={measurement} canVerify={actor.role==='reviewer'}/>}
       </>}
       </main>
       <footer><span>Ops Workbench</span><span>{health?.provider||'모델 확인 중'} <ArrowDownRight size={13}/></span></footer>

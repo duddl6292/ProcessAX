@@ -133,6 +133,10 @@ tbody tr:hover {background:#fbfdfc}
 .receipt-form p {color:var(--muted)}
 .receipt-table td {max-width:15rem;overflow-wrap:anywhere}
 .receipt-event-id {display:block;margin-top:2px;overflow-wrap:anywhere}
+.verification-cases {display:grid;gap:7px;padding:0 16px 16px}
+.verification-cases summary {display:flex;justify-content:space-between;gap:8px;cursor:pointer;font-size:13px}
+.verification-cases p {margin:8px 0;font-size:12px}
+.verification-cases code {overflow-wrap:anywhere}
 .detail-inner {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:22px;padding:17px}
 .detail-inner h3 {font-size:14px;margin-bottom:8px}
 .detail-inner p {font-size:12px;line-height:1.65}

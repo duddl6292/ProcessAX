@@ -34,6 +34,7 @@ from .weekly_draft import Topic, weekly_draft
 from .weekly_report import report_week, weekly_report
 from .weekly_webhook import send_weekly_webhook
 from .workflow import Workflows
+from .workflow_verification import run_workflow_verification
 
 ASSETS = Path(__file__).with_name("web")
 COOKIE = "ops_workbench_demo"
@@ -305,6 +306,10 @@ def create_app(root=None, dsn=None, enable_gemini=None, *, weekly_demo=False, de
     @app.get("/api/evaluation")
     def evaluation(actor: Actor = Depends(actor_from_cookie)):
         return app.state.evaluation
+
+    @app.post("/api/evaluation/workflows", dependencies=[Depends(report_reviewer)])
+    def workflow_evaluation():
+        return run_workflow_verification()
 
     if ASSETS.joinpath("assets").is_dir():
         app.mount("/assets",StaticFiles(directory=ASSETS/"assets"),name="assets")

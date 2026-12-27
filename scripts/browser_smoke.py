@@ -132,6 +132,10 @@ def flow(url, executable=None, screenshots=None):
         desktop.get_by_role("button",name="검색",exact=True).click()
         expect(desktop.get_by_text("승인기록 · v1.0").first).to_be_visible()
         desktop.get_by_role("link",name="검색 평가").click()
+        desktop.get_by_role("button",name="검증 실행").click()
+        expect(desktop.get_by_text("4건 중 4건 통과",exact=True)).to_be_visible()
+        desktop.get_by_text("마지막 재고 승인",exact=True).click()
+        expect(desktop.get_by_text("두 번째 요청 승인 직전 가용",exact=True)).to_be_visible()
         expect(desktop.get_by_text("28/29",exact=True)).to_be_visible()
         expect(desktop.get_by_text("pgvector 벡터 연산",exact=True)).to_be_visible()
         if screenshots:

@@ -540,6 +540,20 @@ def test_weekly_review_finalizes_the_saved_snapshot_and_reopens(tmp_path,monkeyp
         assert frozen["counts"]["received"] == 1
 
 
+def test_workflow_verification_uses_isolated_fixtures(tmp_path):
+    with TestClient(create_app(tmp_path,enable_gemini=False)) as browser:
+        endpoint = "/api/evaluation/workflows"
+        session(browser)
+        assert browser.post(endpoint).status_code == 403
+        session(browser,"reviewer")
+        before = browser.get("/api/inventory").json()
+        result = browser.post(endpoint).raise_for_status().json()
+        assert result["passed"] == len(result["cases"]) == 4
+        assert all(case["passed"] and case["checks"] for case in result["cases"])
+        assert browser.get("/api/requests").json() == []
+        assert browser.get("/api/inventory").json() == before
+
+
 def test_receipt_csv_validation_atomic_confirmation_and_replay(tmp_path):
     with TestClient(create_app(tmp_path,enable_gemini=False,weekly_demo=True)) as browser:
         session(browser,"reviewer")
